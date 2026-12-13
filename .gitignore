@@ -1,0 +1,19 @@
+# Generated local dev wiring (never commit)
+.horizon-dev/
+.venv/
+
+# Android / Gradle
+.gradle/
+build/
+local.properties
+*.iml
+.idea/
+
+# Keys & secrets — never commit
+*.jks
+*.keystore
+*.p12
+*.pem
+
+# macOS
+.DS_Store
