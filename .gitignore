@@ -17,3 +17,15 @@ local.properties
 
 # macOS
 .DS_Store
+
+
+# Sprint 1 additions — Android modules, gateway certs, Python bytecode & build outputs
+android/.gradle/
+android/**/build/
+android/captures/
+.kotlin/
+android/.kotlin/
+gateway/certs/
+gateway/**/__pycache__/
+__pycache__/
+*.py[cod]

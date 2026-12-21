@@ -1,0 +1,3 @@
+# Independent Build vs QA Tool Binding (S01-T5)
+build_tool=agy
+qa_tool=opencode-worker
