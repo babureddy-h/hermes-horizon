@@ -73,8 +73,8 @@ ALLOW_PREFIXES = (
 COORD_RE = re.compile(r"([A-Za-z0-9_.\-]+):([A-Za-z0-9_.\-]+):([A-Za-z0-9_.\-]+)")
 
 #: aapt2 xmltree attribute-line parsers.
-_ATTR_NAME_RE = re.compile(r'A:\s+android:name\(0x[0-9a-fA-F]+\)\s*=\s*"([^"]+)"')
-_APP_ATTR_RE = re.compile(r"A:\s+(android:[A-Za-z]+)\(0x[0-9a-fA-F]+\)\s*(?:=\s*)?(.*)")
+_ATTR_NAME_RE = re.compile(r'A:\s+(?:http://schemas\.android\.com/apk/res/)?android:name\(0x[0-9a-fA-F]+\)\s*=\s*"([^"]+)"')
+_APP_ATTR_RE = re.compile(r"A:\s+(?:http://schemas\.android\.com/apk/res/)?(android:[A-Za-z]+)\(0x[0-9a-fA-F]+\)\s*(?:=\s*)?(.*)")
 
 
 # ---------------------------------------------------------------------------
