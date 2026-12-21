@@ -262,7 +262,16 @@ def test_S02_T4_pin_only_device_falls_back_and_unlocks(pin_device: Device) -> No
         # Setup: root is best-effort (userdebug images accept it, tolerate refusal).
         pin_device.shell("root", timeout=30)
         time.sleep(2.0)  # give adbd a moment to restart after `adb root`
-        pin_device.shell("locksettings clear", timeout=30)  # errors ignored
+        clear = pin_device.shell("locksettings clear", timeout=30)  # errors ignored
+        if clear.returncode != 0:
+            # Idempotent credential reset (card t_3f014bc8): a leftover PIN from a
+            # previous run blocks plain `clear` (rc=255, old-credential verification
+            # required), which then makes `set-pin` fail rc=255 on every consecutive
+            # verify run. Clearing the known prior-run PIN via `clear --old` restores
+            # idempotency. Errors ignored here too; on a clean device plain `clear`
+            # already returns 0, so this branch only runs when a credential blocks us.
+            pin_device.shell(f"locksettings clear --old {PIN_DIGITS}", timeout=30)
+            time.sleep(1.0)  # let the credential removal settle before re-setting
         proc = pin_device.shell(f"locksettings set-pin {PIN_DIGITS}", timeout=30)
         setup_out = ((proc.stdout or "") + (proc.stderr or "")).strip()
         assert proc.returncode == 0 and "error" not in setup_out.lower(), (
