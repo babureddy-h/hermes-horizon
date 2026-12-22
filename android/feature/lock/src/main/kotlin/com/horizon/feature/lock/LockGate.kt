@@ -1,5 +1,6 @@
 package com.horizon.feature.lock
 
+import android.util.Log
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -32,7 +33,7 @@ import com.horizon.ui.CardSurface
 import com.horizon.ui.PrimaryButton
 import com.horizon.ui.ThemeRegistry
 
-@Suppress("FunctionNaming", "ktlint:standard:function-naming")
+@Suppress("FunctionNaming", "ktlint:standard:function-naming", "LongMethod")
 @Composable
 fun LockGate(lockViewModel: LockViewModel = viewModel(factory = LockViewModel.Factory)) {
     val authState by lockViewModel.authState.collectAsStateWithLifecycle()
@@ -74,12 +75,25 @@ fun LockGate(lockViewModel: LockViewModel = viewModel(factory = LockViewModel.Fa
     }
 
     LaunchedEffect(authState, hostResumed.value) {
+        Log.d(LOG_TAG, "event=gate_eval auth_state=${authState.name} host_resumed=${hostResumed.value}")
         when {
-            authState == AuthState.UNLOCKED -> biometricAuth?.cancel()
-            !hostResumed.value -> Unit
+            authState == AuthState.UNLOCKED -> {
+                Log.d(LOG_TAG, "event=gate_branch branch=cancel_prompt reason=already_unlocked")
+                biometricAuth?.cancel()
+            }
+            !hostResumed.value -> {
+                Log.d(LOG_TAG, "event=gate_branch branch=defer_prompt reason=host_not_resumed")
+            }
             PromptGate.shouldStartInitialPrompt(hostResumed.value) &&
-                lockViewModel.consumeInitialPrompt() -> biometricAuth?.prompt()
-            else -> biometricAuth?.flushResumeRetry()
+                lockViewModel.consumeInitialPrompt()
+            -> {
+                Log.d(LOG_TAG, "event=gate_branch branch=start_initial_prompt")
+                biometricAuth?.prompt()
+            }
+            else -> {
+                Log.d(LOG_TAG, "event=gate_branch branch=flush_resume_retry")
+                biometricAuth?.flushResumeRetry()
+            }
         }
     }
 
@@ -147,6 +161,7 @@ fun LockScreen(
 @Suppress("FunctionNaming", "ktlint:standard:function-naming")
 @Composable
 fun UnlockedHome() {
+    LaunchedEffect(Unit) { Log.d(LOG_TAG, "event=horizon_unlocked_emitted") }
     Box(
         modifier =
             Modifier
@@ -188,4 +203,5 @@ private const val UNLOCKED_SUBTEXT = "Vault arrives in Epic 1"
 private const val RETRY_BUTTON_LABEL = "Unlock"
 private const val DESC_LOCKED = "horizon_locked"
 private const val DESC_UNLOCKED = "horizon_unlocked"
+private const val LOG_TAG = "LockGate"
 private const val DESC_RETRY = "horizon_auth_retry"

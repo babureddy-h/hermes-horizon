@@ -5,6 +5,8 @@ import android.app.KeyguardManager
 import android.content.Context
 import android.content.IntentFilter
 import android.os.Build
+import android.os.SystemClock
+import android.util.Log
 import com.horizon.app.seam.SeamReceiver
 import com.horizon.feature.lock.AuthController
 import com.horizon.feature.lock.AuthControllerOwner
@@ -17,9 +19,14 @@ class HorizonApp :
 
     override fun onCreate() {
         super.onCreate()
+        ColdStartKeyguardSnapshot.setEventSink { message -> Log.d(ColdStartKeyguardSnapshot.LOG_TAG, message) }
         runCatching {
             getSystemService(KeyguardManager::class.java)?.let { keyguard ->
-                ColdStartKeyguardSnapshot.record(locked = keyguard.isKeyguardLocked, secure = keyguard.isKeyguardSecure)
+                ColdStartKeyguardSnapshot.record(
+                    locked = keyguard.isKeyguardLocked,
+                    secure = keyguard.isKeyguardSecure,
+                    sampledAtMillis = SystemClock.elapsedRealtime(),
+                )
             }
         }
         if (BuildConfig.SEAM_ENABLED) {

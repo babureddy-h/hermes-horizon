@@ -10,6 +10,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Process
 import android.os.SystemClock
+import android.util.Log
 import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG
 import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_WEAK
 import androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
@@ -81,7 +82,7 @@ class BiometricAuth(
                 context: Context,
                 intent: Intent,
             ) {
-                tryConvergeFromDeviceUnlock()
+                tryConvergeFromDeviceUnlock("user_present_broadcast")
             }
         }
 
@@ -95,15 +96,19 @@ class BiometricAuth(
                 ContextCompat.RECEIVER_NOT_EXPORTED,
             )
             convergenceReceiverRegistered = true
+            Log.d(LOG_TAG, "event=receiver_register registered=true armed=true")
+        } else {
+            Log.d(LOG_TAG, "event=receiver_register registered=false")
         }
     }
 
     /** Starts a fresh prompt with the full automatic retry budget. */
     fun prompt() {
+        Log.d(LOG_TAG, "event=prompt_request")
         clearPendingRetry()
         transientRetriesUsed = 0
         convergence.notePromptSessionStarted()
-        if (!tryConvergeFromDeviceUnlock()) attemptPrompt()
+        if (!tryConvergeFromDeviceUnlock("prompt_request")) attemptPrompt()
     }
 
     private fun attemptPrompt() {
@@ -115,12 +120,14 @@ class BiometricAuth(
                  * device-credential fallback (D-001 round 2, guarantee #3).
                  */
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    Log.d(LOG_TAG, "event=prompt_callback callback=succeeded")
                     convergence.notePromptAnswered()
                     activePrompt = null
                     controller.unlock()
                 }
 
                 override fun onAuthenticationFailed() {
+                    Log.d(LOG_TAG, "event=prompt_callback callback=failed error_code=none")
                     convergence.notePromptAnswered()
                     activePrompt = null
                     controller.updateLockedStatus(AuthController.STATUS_RETRY_REQUIRED)
@@ -132,12 +139,18 @@ class BiometricAuth(
                 ) {
                     convergence.notePromptAnswered()
                     activePrompt = null
-                    when (PromptGate.onTransientError(transientRetriesUsed, errorCode)) {
+                    val outcome = PromptGate.onTransientError(transientRetriesUsed, errorCode)
+                    Log.d(LOG_TAG, "event=prompt_callback callback=error error_code=$errorCode outcome=${outcome.name}")
+                    when (outcome) {
                         PromptGate.RetryDecision.RETRY -> scheduleTransientRetry()
-                        PromptGate.RetryDecision.ACCEPT_USER_OUTCOME ->
+                        PromptGate.RetryDecision.ACCEPT_USER_OUTCOME -> {
+                            Log.d(LOG_TAG, "event=retry_gave_up outcome=user_outcome")
                             controller.updateLockedStatus(AuthController.STATUS_RETRY_REQUIRED)
-                        PromptGate.RetryDecision.GIVE_UP_UNAVAILABLE ->
+                        }
+                        PromptGate.RetryDecision.GIVE_UP_UNAVAILABLE -> {
+                            Log.d(LOG_TAG, "event=retry_gave_up outcome=unavailable")
                             controller.updateLockedStatus(AuthController.STATUS_UNAVAILABLE)
+                        }
                     }
                 }
             }
@@ -163,47 +176,67 @@ class BiometricAuth(
     }
 
     private fun scheduleTransientRetry() {
-        if (controller.state.value != AuthState.LOCKED) return
+        if (controller.state.value != AuthState.LOCKED) {
+            Log.d(LOG_TAG, "event=transient_retry_dropped reason=unlocked")
+            return
+        }
         val delayMs = PromptGate.retryDelayMs(transientRetriesUsed)
         transientRetriesUsed += 1
         val runnable =
             Runnable {
                 if (controller.state.value != AuthState.LOCKED) {
                     pendingRetry = null
+                    Log.d(LOG_TAG, "event=transient_retry_dropped reason=unlocked")
                     return@Runnable
                 }
                 if (activityIsResumed()) {
                     pendingRetry = null
-                    if (!tryConvergeFromDeviceUnlock()) attemptPrompt()
+                    if (!tryConvergeFromDeviceUnlock("transient_retry")) attemptPrompt()
+                } else {
+                    Log.d(LOG_TAG, "event=transient_retry_dropped reason=host_not_resumed")
                 }
                 // Keep the retry pending for flushResumeRetry() if the host is paused.
             }
         clearPendingRetry()
         pendingRetry = runnable
         retryHandler.postDelayed(runnable, delayMs)
+        Log.d(
+            LOG_TAG,
+            "event=transient_retry_scheduled retries_used=$transientRetriesUsed delay_ms=$delayMs" +
+                " reason=transient_error",
+        )
     }
 
     /** Runs a pending retry when the locked host returns to RESUMED. */
     fun flushResumeRetry() {
-        val runnable = pendingRetry ?: return
+        val runnable = pendingRetry
+        if (runnable == null) {
+            Log.d(LOG_TAG, "event=resume_retry_flush fired=false")
+            return
+        }
         if (controller.state.value == AuthState.LOCKED && activityIsResumed()) {
             pendingRetry = null
             retryHandler.removeCallbacks(runnable)
-            if (!tryConvergeFromDeviceUnlock()) attemptPrompt()
+            if (!tryConvergeFromDeviceUnlock("resume_flush")) attemptPrompt()
+            Log.d(LOG_TAG, "event=resume_retry_flush fired=true")
+        } else {
+            Log.d(LOG_TAG, "event=resume_retry_flush fired=false")
         }
     }
 
-    private fun tryConvergeFromDeviceUnlock(): Boolean {
+    private fun tryConvergeFromDeviceUnlock(trigger: String): Boolean {
+        Log.d(LOG_TAG, "event=converge_attempt trigger=$trigger armed=${convergence.isArmed}")
         if (!convergence.isArmed || !convergence.consume(controller.state.value == AuthState.LOCKED)) return false
-        convergeFromDeviceCredential()
+        convergeFromDeviceCredential(trigger)
         return true
     }
 
-    private fun convergeFromDeviceCredential() {
+    private fun convergeFromDeviceCredential(trigger: String) {
         unregisterConvergenceReceiverQuietly()
         clearPendingRetry()
         activePrompt?.cancelAuthentication()
         activePrompt = null
+        Log.d(LOG_TAG, "event=unlock_transition source=device_credential_convergence trigger=$trigger")
         controller.unlock()
     }
 
@@ -238,6 +271,7 @@ class BiometricAuth(
     }
 
     companion object {
+        private const val LOG_TAG = "BiometricAuth"
         private const val PROMPT_TITLE = "Unlock Horizon"
         private const val PROMPT_SUBTITLE = "Confirm to continue"
         private const val CREDENTIAL_BUTTON_LABEL = "Use device credential"
@@ -252,8 +286,14 @@ class BiometricAuth(
                 DeviceCredentialConvergence(
                     isKeyguardLocked = { keyguard?.isKeyguardLocked != false },
                     nowMillis = SystemClock::elapsedRealtime,
+                    eventLog = { message -> Log.d(DeviceCredentialConvergence.LOG_TAG, message) },
                 )
             val snapshot = ColdStartKeyguardSnapshot
+            Log.d(
+                LOG_TAG,
+                "event=snapshot_read has_record=${snapshot.hasRecord}" +
+                    " process_start_elapsed_realtime=${Process.getStartElapsedRealtime()}",
+            )
             if (snapshot.hasRecord) {
                 convergence.armIfCredentialKeyguardAtStartup(
                     keyguardLocked = snapshot.lockedAtProcessStart == true,
