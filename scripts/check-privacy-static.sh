@@ -45,7 +45,7 @@ fi
 # 3. Plaintext secrets & private keys across repository
 KEY_HEADER_HITS="$(grep -rnE 'BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY' "$REPO_ROOT" \
   --exclude-dir=".git" \
-  --exclude-dir=".venv" \
+  --exclude-dir=".venv*" \
   --exclude-dir=".horizon-dev" \
   --exclude-dir="certs" \
   --exclude-dir="build" \
@@ -61,7 +61,7 @@ fi
 
 RAW_SECRET_CANDIDATES="$(grep -rnEi '(api_key|apikey|secret|password|token)[[:space:]]*[:=][[:space:]]*["'\'']?[A-Za-z0-9+/=._-]{8,}' "$REPO_ROOT" \
   --exclude-dir=".git" \
-  --exclude-dir=".venv" \
+  --exclude-dir=".venv*" \
   --exclude-dir=".horizon-dev" \
   --exclude-dir="certs" \
   --exclude-dir="build" \
