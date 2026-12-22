@@ -1,48 +1,127 @@
 package com.horizon.feature.lock
 
+import android.app.KeyguardManager
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.Process
+import android.os.SystemClock
 import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG
 import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_WEAK
 import androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.Lifecycle
+
+/**
+ * Decides the negative-button label for the unlock prompt.
+ *
+ * Invariant (androidx.biometric 1.1.0): PromptInfo.Builder.build() throws
+ * IllegalArgumentException("Negative text must not be set if device credential
+ * authentication is allowed.") when negative text is set while DEVICE_CREDENTIAL
+ * is in the allowed-authenticator set. A negative-button label is therefore
+ * NEVER paired with a set that includes DEVICE_CREDENTIAL. No UX is lost: the
+ * platform credential prompt provides its own cancel/escape affordance.
+ */
+internal fun negativeButtonLabelFor(
+    allowedAuthenticators: Int,
+    candidateLabel: String?,
+): String? =
+    if (allowedAuthenticators and DEVICE_CREDENTIAL != 0) {
+        null
+    } else {
+        candidateLabel
+    }
 
 /**
  * Thin wrapper over androidx.biometric's [BiometricPrompt] wired to the
  * [AuthController] state machine.
  *
- * Batch B002 / Step 3.4:2 root-cause fix (S02-T4): the gate must ALWAYS reach
+ * Batch B002 / Step 3.2:2 root-cause fix (S02-T4): the gate must ALWAYS reach
  * the platform credential prompt when biometrics cannot carry authentication
  * (PIN-only devices, no enrollment, transient hardware/daemon states).
  * [BiometricManager.canAuthenticate] is advisory only — gating on it
  * dead-ended the gate with STATUS_UNAVAILABLE and never engaged
  * BiometricPrompt's credential path. That dead end is the app-side root cause
  * of the S02-T4 residual flakiness (~50% failure on PIN-prompt/unlock on
- * PIN-only devices). BiometricPrompt performs the DEVICE_CREDENTIAL fallback
- * itself when the allowed-authenticator set includes DEVICE_CREDENTIAL and a
- * negative-button label is supplied, so [prompt] now proceeds straight to
- * authenticate() and lets the platform pick the biometric or credential UI.
+ * PIN-only devices). With DEVICE_CREDENTIAL in the allowed-authenticator set
+ * the platform performs the credential fallback itself, so [prompt] proceeds
+ * straight to authenticate() and lets the platform pick the biometric or
+ * credential UI. androidx.biometric 1.1.0 FORBIDS pairing a negative-button
+ * label with DEVICE_CREDENTIAL (see [negativeButtonLabelFor], defect D-001,
+ * Batch B002 / Step 3.2:2), so no negative-button label is set in that case.
  * The frozen S02-T1 encoding documents exactly this behaviour: with no
  * fingerprint enrolled the platform shows the DEVICE_CREDENTIAL fallback of
  * the same BiometricPrompt.
+ *
+ * D-001 r4 arms from the process-start keyguard snapshot even when Compose constructs this
+ * wrapper after keyguard dismissal. Convergence can happen before the prompt renders or
+ * receives a callback. The first callback hands ownership to the prompt. The 30-second
+ * eligibility window and single grant are shared across wrappers in the cold-start process.
  */
+@Suppress("TooManyFunctions")
 class BiometricAuth(
     private val activity: FragmentActivity,
     private val controller: AuthController,
 ) {
     private var activePrompt: BiometricPrompt? = null
+    private val retryHandler = Handler(Looper.getMainLooper())
+    private var pendingRetry: Runnable? = null
+    private var transientRetriesUsed = 0
+    private val convergence: DeviceCredentialConvergence
+    private var convergenceReceiverRegistered = false
+    private val convergenceReceiver =
+        object : BroadcastReceiver() {
+            override fun onReceive(
+                context: Context,
+                intent: Intent,
+            ) {
+                tryConvergeFromDeviceUnlock()
+            }
+        }
 
+    init {
+        convergence = processConvergence(activity.applicationContext)
+        if (convergence.isArmed) {
+            ContextCompat.registerReceiver(
+                activity,
+                convergenceReceiver,
+                IntentFilter(Intent.ACTION_USER_PRESENT),
+                ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+            convergenceReceiverRegistered = true
+        }
+    }
+
+    /** Starts a fresh prompt with the full automatic retry budget. */
     fun prompt() {
+        clearPendingRetry()
+        transientRetriesUsed = 0
+        convergence.notePromptSessionStarted()
+        if (!tryConvergeFromDeviceUnlock()) attemptPrompt()
+    }
+
+    private fun attemptPrompt() {
         val executor = ContextCompat.getMainExecutor(activity)
         val callback =
             object : BiometricPrompt.AuthenticationCallback() {
+                /**
+                 * Single convergence point for every credential success, including SystemUI
+                 * device-credential fallback (D-001 round 2, guarantee #3).
+                 */
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    convergence.notePromptAnswered()
                     activePrompt = null
                     controller.unlock()
                 }
 
                 override fun onAuthenticationFailed() {
+                    convergence.notePromptAnswered()
                     activePrompt = null
                     controller.updateLockedStatus(AuthController.STATUS_RETRY_REQUIRED)
                 }
@@ -51,36 +130,98 @@ class BiometricAuth(
                     errorCode: Int,
                     errString: CharSequence,
                 ) {
+                    convergence.notePromptAnswered()
                     activePrompt = null
-                    when (errorCode) {
-                        BiometricPrompt.ERROR_USER_CANCELED,
-                        BiometricPrompt.ERROR_NEGATIVE_BUTTON,
-                        BiometricPrompt.ERROR_CANCELED,
-                        BiometricPrompt.ERROR_TIMEOUT,
-                        BiometricPrompt.ERROR_LOCKOUT,
-                        ->
+                    when (PromptGate.onTransientError(transientRetriesUsed, errorCode)) {
+                        PromptGate.RetryDecision.RETRY -> scheduleTransientRetry()
+                        PromptGate.RetryDecision.ACCEPT_USER_OUTCOME ->
                             controller.updateLockedStatus(AuthController.STATUS_RETRY_REQUIRED)
-                        else ->
+                        PromptGate.RetryDecision.GIVE_UP_UNAVAILABLE ->
                             controller.updateLockedStatus(AuthController.STATUS_UNAVAILABLE)
                     }
                 }
             }
         val biometricPrompt = BiometricPrompt(activity, executor, callback)
-        val promptInfo =
+        val allowed = allowedAuthenticators()
+        val builder =
             BiometricPrompt.PromptInfo.Builder()
                 .setTitle(PROMPT_TITLE)
                 .setSubtitle(PROMPT_SUBTITLE)
-                // Required whenever DEVICE_CREDENTIAL is in the allowed set: supplies the
-                // negative-button path AND enables the platform's automatic credential
-                // fallback UI (the S02-T4 device-credential prompt on PIN-only devices).
-                .setNegativeButtonText(CREDENTIAL_BUTTON_LABEL)
-                .setAllowedAuthenticators(allowedAuthenticators())
-                .build()
+                .setAllowedAuthenticators(allowed)
+        // androidx.biometric 1.1.0 throws IllegalArgumentException if negative text is set
+        // while DEVICE_CREDENTIAL is allowed (D-001, Step 3.2:2 / Batch B002); the label is
+        // applied only when negativeButtonLabelFor() permits it.
+        negativeButtonLabelFor(allowed, CREDENTIAL_BUTTON_LABEL)?.let { builder.setNegativeButtonText(it) }
+        val promptInfo = builder.build()
         activePrompt = biometricPrompt
         biometricPrompt.authenticate(promptInfo)
     }
 
+    private fun clearPendingRetry() {
+        pendingRetry?.let { retryHandler.removeCallbacks(it) }
+        pendingRetry = null
+    }
+
+    private fun scheduleTransientRetry() {
+        if (controller.state.value != AuthState.LOCKED) return
+        val delayMs = PromptGate.retryDelayMs(transientRetriesUsed)
+        transientRetriesUsed += 1
+        val runnable =
+            Runnable {
+                if (controller.state.value != AuthState.LOCKED) {
+                    pendingRetry = null
+                    return@Runnable
+                }
+                if (activityIsResumed()) {
+                    pendingRetry = null
+                    if (!tryConvergeFromDeviceUnlock()) attemptPrompt()
+                }
+                // Keep the retry pending for flushResumeRetry() if the host is paused.
+            }
+        clearPendingRetry()
+        pendingRetry = runnable
+        retryHandler.postDelayed(runnable, delayMs)
+    }
+
+    /** Runs a pending retry when the locked host returns to RESUMED. */
+    fun flushResumeRetry() {
+        val runnable = pendingRetry ?: return
+        if (controller.state.value == AuthState.LOCKED && activityIsResumed()) {
+            pendingRetry = null
+            retryHandler.removeCallbacks(runnable)
+            if (!tryConvergeFromDeviceUnlock()) attemptPrompt()
+        }
+    }
+
+    private fun tryConvergeFromDeviceUnlock(): Boolean {
+        if (!convergence.isArmed || !convergence.consume(controller.state.value == AuthState.LOCKED)) return false
+        convergeFromDeviceCredential()
+        return true
+    }
+
+    private fun convergeFromDeviceCredential() {
+        unregisterConvergenceReceiverQuietly()
+        clearPendingRetry()
+        activePrompt?.cancelAuthentication()
+        activePrompt = null
+        controller.unlock()
+    }
+
+    private fun unregisterConvergenceReceiverQuietly() {
+        if (!convergenceReceiverRegistered) return
+        convergenceReceiverRegistered = false
+        try {
+            activity.unregisterReceiver(convergenceReceiver)
+        } catch (_: IllegalArgumentException) {
+            // The receiver is already unregistered.
+        }
+    }
+
+    private fun activityIsResumed(): Boolean = activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+
     fun cancel() {
+        unregisterConvergenceReceiverQuietly()
+        clearPendingRetry()
         activePrompt?.cancelAuthentication()
         activePrompt = null
     }
@@ -100,6 +241,34 @@ class BiometricAuth(
         private const val PROMPT_TITLE = "Unlock Horizon"
         private const val PROMPT_SUBTITLE = "Confirm to continue"
         private const val CREDENTIAL_BUTTON_LABEL = "Use device credential"
+
+        // LockGate and the Android callbacks use the tracker on the main thread.
+        private var startupConvergence: DeviceCredentialConvergence? = null
+
+        private fun processConvergence(context: Context): DeviceCredentialConvergence {
+            startupConvergence?.let { return it }
+            val keyguard = ContextCompat.getSystemService(context, KeyguardManager::class.java)
+            val convergence =
+                DeviceCredentialConvergence(
+                    isKeyguardLocked = { keyguard?.isKeyguardLocked != false },
+                    nowMillis = SystemClock::elapsedRealtime,
+                )
+            val snapshot = ColdStartKeyguardSnapshot
+            if (snapshot.hasRecord) {
+                convergence.armIfCredentialKeyguardAtStartup(
+                    keyguardLocked = snapshot.lockedAtProcessStart == true,
+                    keyguardSecure = snapshot.secureAtProcessStart == true,
+                    startupMillis = Process.getStartElapsedRealtime(),
+                )
+            } else {
+                convergence.armIfCredentialKeyguardAtStartup(
+                    keyguardLocked = keyguard?.isKeyguardLocked == true,
+                    keyguardSecure = keyguard?.isKeyguardSecure == true,
+                )
+            }
+            startupConvergence = convergence
+            return convergence
+        }
 
         fun findFragmentActivity(context: android.content.Context): FragmentActivity? {
             var candidate = context

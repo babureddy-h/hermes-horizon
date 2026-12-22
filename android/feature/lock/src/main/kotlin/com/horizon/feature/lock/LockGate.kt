@@ -16,6 +16,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -23,6 +24,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.horizon.ui.CardSurface
@@ -46,6 +49,25 @@ fun LockGate(
         remember(activity, lockViewModel.authController) {
             activity?.let { BiometricAuth(it, lockViewModel.authController) }
         }
+    val hostResumed = remember { mutableStateOf(false) }
+
+    DisposableEffect(activity) {
+        val lifecycle = activity?.lifecycle
+        val observer =
+            LifecycleEventObserver { _, event ->
+                when (event) {
+                    Lifecycle.Event.ON_RESUME -> hostResumed.value = true
+                    Lifecycle.Event.ON_PAUSE -> hostResumed.value = false
+                    else -> Unit
+                }
+            }
+        lifecycle?.addObserver(observer)
+        // Composition can start after the host has already resumed.
+        if (lifecycle?.currentState?.isAtLeast(Lifecycle.State.RESUMED) == true) {
+            hostResumed.value = true
+        }
+        onDispose { lifecycle?.removeObserver(observer) }
+    }
 
     BackHandler(enabled = authState == AuthState.LOCKED) {
         // Prevent bypassing or exiting the lock screen via system back while locked.
@@ -57,11 +79,13 @@ fun LockGate(
         }
     }
 
-    LaunchedEffect(authState) {
-        if (authState == AuthState.UNLOCKED) {
-            biometricAuth?.cancel()
-        } else if (lockViewModel.consumeInitialPrompt()) {
-            biometricAuth?.prompt()
+    LaunchedEffect(authState, hostResumed.value) {
+        when {
+            authState == AuthState.UNLOCKED -> biometricAuth?.cancel()
+            !hostResumed.value -> Unit
+            PromptGate.shouldStartInitialPrompt(hostResumed.value) &&
+                lockViewModel.consumeInitialPrompt() -> biometricAuth?.prompt()
+            else -> biometricAuth?.flushResumeRetry()
         }
     }
 

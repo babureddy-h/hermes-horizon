@@ -1,6 +1,7 @@
 package com.horizon.app
 
 import android.app.Application
+import android.app.KeyguardManager
 import android.content.Context
 import android.content.IntentFilter
 import android.os.Build
@@ -36,6 +37,7 @@ import com.horizon.core.storage.outbox.OfflineQueueCoordinator
 import com.horizon.core.storage.outbox.SqlCipherOutboxStore
 import com.horizon.feature.lock.AuthController
 import com.horizon.feature.lock.AuthControllerOwner
+import com.horizon.feature.lock.ColdStartKeyguardSnapshot
 import com.horizon.feature.onboarding.SetupOwner
 import com.horizon.feature.settings.SettingsOwner
 import kotlinx.coroutines.CoroutineScope
@@ -136,6 +138,11 @@ class HorizonApp :
 
     override fun onCreate() {
         super.onCreate()
+        runCatching {
+            getSystemService(KeyguardManager::class.java)?.let { keyguard ->
+                ColdStartKeyguardSnapshot.record(locked = keyguard.isKeyguardLocked, secure = keyguard.isKeyguardSecure)
+            }
+        }
         offlineQueue.start(connectionMonitor.recoveries)
         observeConnection()
         applicationScope.launch { sessionController.restore() }
