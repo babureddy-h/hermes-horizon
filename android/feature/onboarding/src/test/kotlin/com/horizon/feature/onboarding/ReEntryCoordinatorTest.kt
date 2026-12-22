@@ -53,6 +53,19 @@ class ReEntryCoordinatorTest {
     }
 
     @Test
+    fun reentryKeepsTheCustomizedPort() =
+        runBlocking {
+            val (controller, vault) = lockedOut()
+            val coordinator = coordinator(controller)
+            assertEquals(ReEntryCoordinator.SaveResult.Saved, coordinator.save("192.168.1.10:9443", FIXTURE_BEARER))
+            controller.onUnauthorized()
+            val prefilled = coordinator.prefilledHost()
+            assertEquals("192.168.1.10:9443", prefilled)
+            assertEquals(ReEntryCoordinator.SaveResult.Saved, coordinator.save(prefilled, FIXTURE_BEARER))
+            assertEquals(9443, vault.stored?.port)
+        }
+
+    @Test
     fun saveAfterLockoutMarksPairedAndResumesBearer() =
         runBlocking {
             val (controller, vault) = lockedOut()

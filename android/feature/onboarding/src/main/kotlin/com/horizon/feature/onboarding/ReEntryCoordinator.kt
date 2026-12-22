@@ -1,5 +1,6 @@
 package com.horizon.feature.onboarding
 
+import com.horizon.core.network.HostValidator
 import com.horizon.core.session.SessionController
 import com.horizon.core.session.StoredCredential
 import kotlinx.coroutines.CoroutineDispatcher
@@ -27,7 +28,11 @@ class ReEntryCoordinator(
     }
 
     /** Host to pre-fill: the last known good address, never a token. */
-    fun prefilledHost(): String = controller.knownHostOrNull().orEmpty()
+    fun prefilledHost(): String {
+        val host = controller.knownHostOrNull().orEmpty()
+        val port = controller.knownPort()
+        return if (port == null || port == HostValidator.PORT_HINT) host else "$host:$port"
+    }
 
     suspend fun save(
         host: String,

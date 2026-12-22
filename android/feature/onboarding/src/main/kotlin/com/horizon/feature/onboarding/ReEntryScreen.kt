@@ -2,6 +2,7 @@ package com.horizon.feature.onboarding
 
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
@@ -18,6 +19,7 @@ import com.horizon.ui.PrimaryButton
 @Suppress("FunctionNaming", "ktlint:standard:function-naming")
 @Composable
 fun ReEntryScreen(viewModel: ReEntryViewModel = viewModel(factory = ReEntryViewModel.Factory)) {
+    LaunchedEffect(viewModel) { viewModel.prepareForReEntry() }
     val state by viewModel.state.collectAsStateWithLifecycle()
     SetupContent(
         state = state,

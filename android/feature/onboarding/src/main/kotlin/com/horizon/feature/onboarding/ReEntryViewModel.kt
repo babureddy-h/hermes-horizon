@@ -24,6 +24,10 @@ class ReEntryViewModel(
     private val mutableState = MutableStateFlow(SetupUiState(host = coordinator.prefilledHost()).withValidation())
     val state: StateFlow<SetupUiState> = mutableState.asStateFlow()
 
+    internal fun prepareForReEntry() {
+        mutableState.value = SetupUiState(host = coordinator.prefilledHost())
+    }
+
     fun onHostChange(value: String) {
         mutableState.update { it.copy(host = value, statusText = null).withValidation() }
     }
@@ -62,7 +66,7 @@ class ReEntryViewModel(
             // On success the session router leaves this screen; only failure needs feedback.
             mutableState.update {
                 when (result) {
-                    ReEntryCoordinator.SaveResult.Saved -> it.copy(busy = false)
+                    ReEntryCoordinator.SaveResult.Saved -> SetupUiState(host = coordinator.prefilledHost())
                     is ReEntryCoordinator.SaveResult.Invalid -> it.copy(busy = false).withValidation()
                     ReEntryCoordinator.SaveResult.StoreFailed ->
                         it.copy(busy = false, statusText = SetupViewModel.SAVE_FAILED, statusIsError = true)
@@ -74,7 +78,10 @@ class ReEntryViewModel(
     fun clearCredentials() {
         if (mutableState.value.busy) return
         mutableState.update { it.copy(busy = true, statusText = null) }
-        viewModelScope.launch { coordinator.clear() }
+        viewModelScope.launch {
+            coordinator.clear()
+            prepareForReEntry()
+        }
     }
 
     companion object {
