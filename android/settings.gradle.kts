@@ -21,5 +21,9 @@ include(
     ":core:model",
     ":core:design",
     ":core:ui",
+    ":core:network",
+    ":core:storage",
     ":feature:lock",
+    ":feature:onboarding",
+    ":feature:settings",
 )
