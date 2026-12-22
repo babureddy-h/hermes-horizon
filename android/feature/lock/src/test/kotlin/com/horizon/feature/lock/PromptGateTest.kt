@@ -25,16 +25,17 @@ class PromptGateTest {
 
     @Test
     fun transientAndUnknownErrorsRetryOnlyWithinBudget() {
-        val errors = listOf(
-            BiometricPrompt.ERROR_HW_UNAVAILABLE,
-            BiometricPrompt.ERROR_HW_NOT_PRESENT,
-            BiometricPrompt.ERROR_NO_BIOMETRICS,
-            BiometricPrompt.ERROR_TIMEOUT,
-            BiometricPrompt.ERROR_LOCKOUT,
-            BiometricPrompt.ERROR_VENDOR,
-            BiometricPrompt.ERROR_CANCELED,
-            Int.MAX_VALUE,
-        )
+        val errors =
+            listOf(
+                BiometricPrompt.ERROR_HW_UNAVAILABLE,
+                BiometricPrompt.ERROR_HW_NOT_PRESENT,
+                BiometricPrompt.ERROR_NO_BIOMETRICS,
+                BiometricPrompt.ERROR_TIMEOUT,
+                BiometricPrompt.ERROR_LOCKOUT,
+                BiometricPrompt.ERROR_VENDOR,
+                BiometricPrompt.ERROR_CANCELED,
+                Int.MAX_VALUE,
+            )
         for (error in errors) {
             assertFalse(PromptGate.isExplicitUserIntent(error))
             for (retriesUsed in 0 until MAX_TRANSIENT_RETRIES) {

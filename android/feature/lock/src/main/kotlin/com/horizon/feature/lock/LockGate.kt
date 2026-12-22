@@ -47,13 +47,14 @@ fun LockGate(lockViewModel: LockViewModel = viewModel(factory = LockViewModel.Fa
 
     DisposableEffect(activity) {
         val lifecycle = activity?.lifecycle
-        val observer = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_RESUME -> hostResumed.value = true
-                Lifecycle.Event.ON_PAUSE -> hostResumed.value = false
-                else -> Unit
+        val observer =
+            LifecycleEventObserver { _, event ->
+                when (event) {
+                    Lifecycle.Event.ON_RESUME -> hostResumed.value = true
+                    Lifecycle.Event.ON_PAUSE -> hostResumed.value = false
+                    else -> Unit
+                }
             }
-        }
         lifecycle?.addObserver(observer)
         // Composition can start after the host has already resumed.
         if (lifecycle?.currentState?.isAtLeast(Lifecycle.State.RESUMED) == true) {

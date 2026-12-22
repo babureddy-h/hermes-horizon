@@ -11,7 +11,11 @@ internal object PromptGate {
     /** Upper bound on automatic retries for transient (non-user-intent) auth errors. */
     const val MAX_TRANSIENT_RETRIES = 3
 
-    private val BACKOFF_MS = longArrayOf(300L, 600L, 1_200L)
+    private const val FIRST_RETRY_DELAY_MS = 300L
+    private const val SECOND_RETRY_DELAY_MS = 600L
+    private const val THIRD_RETRY_DELAY_MS = 1_200L
+
+    private val BACKOFF_MS = longArrayOf(FIRST_RETRY_DELAY_MS, SECOND_RETRY_DELAY_MS, THIRD_RETRY_DELAY_MS)
 
     enum class RetryDecision { RETRY, ACCEPT_USER_OUTCOME, GIVE_UP_UNAVAILABLE }
 
@@ -24,13 +28,16 @@ internal object PromptGate {
             errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON
 
     /** Selects the outcome for an authentication error and the retry budget already used. */
-    fun onTransientError(retriesUsed: Int, errorCode: Int): RetryDecision = when {
-        isExplicitUserIntent(errorCode) -> RetryDecision.ACCEPT_USER_OUTCOME
-        retriesUsed < MAX_TRANSIENT_RETRIES -> RetryDecision.RETRY
-        else -> RetryDecision.GIVE_UP_UNAVAILABLE
-    }
+    fun onTransientError(
+        retriesUsed: Int,
+        errorCode: Int,
+    ): RetryDecision =
+        when {
+            isExplicitUserIntent(errorCode) -> RetryDecision.ACCEPT_USER_OUTCOME
+            retriesUsed < MAX_TRANSIENT_RETRIES -> RetryDecision.RETRY
+            else -> RetryDecision.GIVE_UP_UNAVAILABLE
+        }
 
     /** Backoff for the upcoming retry attempt [retriesUsed] (0-based index into the table). */
-    fun retryDelayMs(retriesUsed: Int): Long =
-        BACKOFF_MS[retriesUsed.coerceIn(0, BACKOFF_MS.size - 1)]
+    fun retryDelayMs(retriesUsed: Int): Long = BACKOFF_MS[retriesUsed.coerceIn(0, BACKOFF_MS.size - 1)]
 }
