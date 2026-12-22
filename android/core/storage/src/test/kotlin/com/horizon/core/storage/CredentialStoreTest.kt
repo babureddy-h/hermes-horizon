@@ -109,4 +109,37 @@ class CredentialStoreTest {
         assertFalse(raw.contains(credential.bearer))
         assertFalse(raw.contains(credential.host))
     }
+
+    @Test
+    fun s03R001CorruptedSealedPayloadLoadsAsNull() {
+        val store = store()
+        assertTrue(store.save(credential))
+        val file = File(dir, CredentialStore.BLOB_NAME)
+        val bytes = file.readBytes()
+        // Corrupt a payload byte so it falls outside the base64 alphabet: decode must fail closed.
+        // (Bit-flip authentication itself is the real AES-GCM cipher's job — see AndroidKeystoreCipher;
+        // this double has no tag, so tamper coverage here targets structural corruption.)
+        val middle = bytes.size / 2
+        bytes[middle] = bytes[middle].toInt().xor(0xFF).toByte()
+        file.writeBytes(bytes)
+        assertNull(store.load())
+    }
+
+    @Test
+    fun s03R001SaveAfterTamperRecoversAFreshCredential() {
+        val store = store()
+        assertTrue(store.save(credential))
+        val file = File(dir, CredentialStore.BLOB_NAME)
+        val bytes = file.readBytes()
+        // Corrupt a payload byte outside the base64 alphabet: decode fails closed…
+        val middle = bytes.size / 2
+        bytes[middle] = bytes[middle].toInt().xor(0xFF).toByte()
+        file.writeBytes(bytes)
+        assertNull(store.load())
+
+        // …and a subsequent save replaces the dead blob outright.
+        val replacement = StoredCredential("recovered.lan", 9000, "rotated-bearer-value")
+        assertTrue(store.save(replacement))
+        assertEquals(replacement, store.load())
+    }
 }

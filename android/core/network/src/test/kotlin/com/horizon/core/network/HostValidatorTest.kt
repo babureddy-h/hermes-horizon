@@ -71,4 +71,49 @@ class HostValidatorTest {
     fun baseUrlHelperFormatsHttpsUrls() {
         assertEquals("https://mac.local:$HINT_PORT", HostValidator.baseUrl("mac.local", HINT_PORT))
     }
+
+    @Test
+    fun s04R002UnicodeHostsAreRejected() {
+        assertIs<HostValidation.Invalid>(HostValidator.validate("मैक.local"))
+        assertIs<HostValidation.Invalid>(HostValidator.validate("mac.локал"))
+        assertIs<HostValidation.Invalid>(HostValidator.validate("mac.中国"))
+        assertIs<HostValidation.Invalid>(HostValidator.validate("mac．local")) // fullwidth dot
+        assertIs<HostValidation.Invalid>(HostValidator.validate("mac🦉.local"))
+    }
+
+    @Test
+    fun s04R002SurroundingWhitespaceIsTrimmedButInternalWhitespaceIsRejected() {
+        assertIs<HostValidation.Valid>(HostValidator.validate("  mac.local  "))
+        assertIs<HostValidation.Invalid>(HostValidator.validate("mac\t.local"))
+        assertIs<HostValidation.Invalid>(HostValidator.validate("192.168 .1.10"))
+        assertIs<HostValidation.Invalid>(HostValidator.validate("mac.local: 9000"))
+        assertIs<HostValidation.Invalid>(HostValidator.validate("mac.local:\t8642"))
+    }
+
+    @Test
+    fun s04R002TrailingDotAndSingleLabelHostsAreRejected() {
+        assertIs<HostValidation.Invalid>(HostValidator.validate("mac.local."))
+        assertIs<HostValidation.Invalid>(HostValidator.validate("mac"))
+    }
+
+    @Test
+    fun s04R002LabelAndTotalLengthBoundaries() {
+        val longestLabel = "a".repeat(63)
+        assertIs<HostValidation.Valid>(HostValidator.validate("$longestLabel.local"))
+        assertIs<HostValidation.Invalid>(HostValidator.validate("${"a".repeat(64)}.local"))
+
+        // Exactly 253 characters is legal; one character more is not.
+        val exactly253 =
+            "a".repeat(63) + "." + "b".repeat(63) + "." + "c".repeat(63) + "." + "d".repeat(55) + ".local"
+        assertEquals(253, exactly253.length)
+        assertIs<HostValidation.Valid>(HostValidator.validate(exactly253))
+        assertIs<HostValidation.Invalid>(HostValidator.validate(exactly253.replace("d".repeat(55), "d".repeat(56))))
+    }
+
+    @Test
+    fun s04R002UppercaseHostnameIsValid() {
+        val result = HostValidator.validate("Gateway.LAN")
+        assertIs<HostValidation.Valid>(result)
+        assertEquals("Gateway.LAN", result.host)
+    }
 }
