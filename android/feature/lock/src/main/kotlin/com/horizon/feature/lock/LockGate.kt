@@ -29,9 +29,15 @@ import com.horizon.ui.CardSurface
 import com.horizon.ui.PrimaryButton
 import com.horizon.ui.ThemeRegistry
 
+/** Sentinel meaning "no host-supplied content": the built-in [UnlockedHome] is shown. */
+private val DefaultUnlockedContent: @Composable () -> Unit = {}
+
 @Suppress("FunctionNaming", "ktlint:standard:function-naming")
 @Composable
-fun LockGate(lockViewModel: LockViewModel = viewModel(factory = LockViewModel.Factory)) {
+fun LockGate(
+    lockViewModel: LockViewModel = viewModel(factory = LockViewModel.Factory),
+    unlockedContent: @Composable () -> Unit = DefaultUnlockedContent,
+) {
     val authState by lockViewModel.authState.collectAsStateWithLifecycle()
     val statusText by lockViewModel.statusText.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -65,7 +71,7 @@ fun LockGate(lockViewModel: LockViewModel = viewModel(factory = LockViewModel.Fa
                 statusText = statusText,
                 onRetry = { biometricAuth?.prompt() },
             )
-        AuthState.UNLOCKED -> UnlockedHome()
+        AuthState.UNLOCKED -> if (unlockedContent === DefaultUnlockedContent) UnlockedHome() else unlockedContent()
     }
 }
 

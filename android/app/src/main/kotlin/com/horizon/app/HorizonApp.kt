@@ -5,16 +5,41 @@ import android.content.Context
 import android.content.IntentFilter
 import android.os.Build
 import com.horizon.app.seam.SeamReceiver
+import com.horizon.core.network.GatewayClient
+import com.horizon.core.network.HostValidation
+import com.horizon.core.network.HostValidator
+import com.horizon.core.network.JdkGatewayTransport
+import com.horizon.core.network.ProbeOutcome
+import com.horizon.core.session.SessionController
+import com.horizon.core.session.SessionControllerOwner
+import com.horizon.core.storage.AndroidKeystoreCipher
+import com.horizon.core.storage.CredentialStore
 import com.horizon.feature.lock.AuthController
 import com.horizon.feature.lock.AuthControllerOwner
+import com.horizon.feature.onboarding.SetupOwner
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 class HorizonApp :
     Application(),
-    AuthControllerOwner {
+    AuthControllerOwner,
+    SessionControllerOwner,
+    SetupOwner {
     override val authController: AuthController = AuthController()
+
+    private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private val gatewayClient = GatewayClient(JdkGatewayTransport())
+
+    override val sessionController: SessionController by lazy {
+        SessionController(CredentialStore.forContext(this, AndroidKeystoreCipher()))
+    }
 
     override fun onCreate() {
         super.onCreate()
+        applicationScope.launch { sessionController.restore() }
         if (BuildConfig.SEAM_ENABLED) {
             val filter = IntentFilter(SeamReceiver.ACTION_AUTH)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -25,4 +50,14 @@ class HorizonApp :
             }
         }
     }
+
+    /** Advisory probe of `/v1/health`; the outcome never gates saving. */
+    override suspend fun verifyConnection(
+        host: String,
+        token: String,
+    ): ProbeOutcome =
+        when (val validated = HostValidator.validate(host)) {
+            is HostValidation.Valid -> gatewayClient.probeHealth(validated.baseUrl, token)
+            is HostValidation.Invalid -> ProbeOutcome.Unreachable(validated.reason)
+        }
 }
