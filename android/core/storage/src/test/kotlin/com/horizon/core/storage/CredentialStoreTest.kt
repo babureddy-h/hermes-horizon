@@ -1,8 +1,6 @@
 package com.horizon.core.storage
 
 import com.horizon.core.session.StoredCredential
-import java.io.File
-import java.nio.file.Files
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -11,6 +9,8 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.io.File
+import java.nio.file.Files
 
 private class PrefixCipher : SecretCipher {
     var failEncrypt = false

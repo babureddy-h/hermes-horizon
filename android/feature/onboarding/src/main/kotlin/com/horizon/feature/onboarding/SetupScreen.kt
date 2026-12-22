@@ -132,7 +132,12 @@ fun SetupContent(
                     Text(
                         text = status,
                         style = ThemeRegistry.typography.bodyMedium,
-                        color = if (state.statusIsError) ThemeRegistry.palette.danger else ThemeRegistry.palette.inkMuted,
+                        color =
+                            if (state.statusIsError) {
+                                ThemeRegistry.palette.danger
+                            } else {
+                                ThemeRegistry.palette.inkMuted
+                            },
                     )
                 }
                 Spacer(modifier = Modifier.height(ThemeRegistry.spacing.lg.dp))

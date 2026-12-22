@@ -15,7 +15,6 @@ sealed interface HostValidation {
  * (S04-T3); nothing here ever echoes a secret.
  */
 object HostValidator {
-
     /** Frozen story hint: the setup screen advertises port 8642 (S03-T1, S04-T1). */
     const val PORT_HINT: Int = 8642
 
@@ -31,7 +30,11 @@ object HostValidator {
     private val hostnameLabel = Regex("^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?$")
     private val hostnameTld = Regex("^[A-Za-z]+$")
 
-    fun validate(rawInput: String, defaultPort: Int = PORT_HINT): HostValidation {
+    @Suppress("ReturnCount")
+    fun validate(
+        rawInput: String,
+        defaultPort: Int = PORT_HINT,
+    ): HostValidation {
         val input = rawInput.trim()
         if (input.isEmpty()) {
             return HostValidation.Invalid("Enter your Mac address, like 192.168.1.10 or mac.local.")
@@ -41,8 +44,9 @@ object HostValidator {
         val colonIndex = hostPart.lastIndexOf(':')
         if (colonIndex >= 0) {
             val portText = hostPart.substring(colonIndex + 1)
-            val parsedPort = portText.toIntOrNull()
-                ?: return HostValidation.Invalid("The port after the colon must be a number.")
+            val parsedPort =
+                portText.toIntOrNull()
+                    ?: return HostValidation.Invalid("The port after the colon must be a number.")
             if (parsedPort < MIN_PORT || parsedPort > MAX_PORT) {
                 return HostValidation.Invalid("The port must be between $MIN_PORT and $MAX_PORT.")
             }
@@ -63,8 +67,12 @@ object HostValidator {
         return HostValidation.Valid(host = hostPart, port = port, baseUrl = baseUrl(hostPart, port))
     }
 
-    fun baseUrl(host: String, port: Int): String = "https://$host:$port"
+    fun baseUrl(
+        host: String,
+        port: Int,
+    ): String = "https://$host:$port"
 
+    @Suppress("ReturnCount")
     private fun isValidHost(host: String): Boolean {
         if (host.equals("localhost", ignoreCase = true)) {
             return true

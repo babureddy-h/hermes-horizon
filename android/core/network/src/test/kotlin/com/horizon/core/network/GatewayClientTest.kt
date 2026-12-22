@@ -14,7 +14,6 @@ private const val STATUS_FORBIDDEN = 403
 private const val STATUS_SERVER_ERROR = 500
 
 class GatewayClientTest {
-
     private class RecordingTransport(
         private val status: Int,
         private val failure: IOException? = null,
@@ -22,7 +21,10 @@ class GatewayClientTest {
         var lastUrl: String? = null
         var lastHeaders: Map<String, String> = emptyMap()
 
-        override fun get(url: String, headers: Map<String, String>): Int {
+        override fun get(
+            url: String,
+            headers: Map<String, String>,
+        ): Int {
             lastUrl = url
             lastHeaders = headers
             failure?.let { throw it }
@@ -49,18 +51,20 @@ class GatewayClientTest {
 
     @Test
     fun unexpectedStatusesAreReportedHonestly() {
-        val outcome = GatewayClient(RecordingTransport(status = STATUS_SERVER_ERROR))
-            .probeHealth("https://mac.local:8642", TOKEN_FIXTURE)
+        val outcome =
+            GatewayClient(RecordingTransport(status = STATUS_SERVER_ERROR))
+                .probeHealth("https://mac.local:8642", TOKEN_FIXTURE)
         assertIs<ProbeOutcome.UnexpectedStatus>(outcome)
         assertEquals(STATUS_SERVER_ERROR, outcome.statusCode)
     }
 
     @Test
     fun ioFailuresBecomeUnreachableWithoutLeakingTheToken() {
-        val transport = RecordingTransport(
-            status = STATUS_OK,
-            failure = IOException("connection refused"),
-        )
+        val transport =
+            RecordingTransport(
+                status = STATUS_OK,
+                failure = IOException("connection refused"),
+            )
         val outcome = GatewayClient(transport).probeHealth("https://mac.local:8642", TOKEN_FIXTURE)
         assertIs<ProbeOutcome.Unreachable>(outcome)
         assertEquals("connection refused", outcome.detail)

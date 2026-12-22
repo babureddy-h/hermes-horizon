@@ -13,8 +13,10 @@ class JdkGatewayTransport(
     private val connectTimeoutMillis: Int = DEFAULT_CONNECT_TIMEOUT_MILLIS,
     private val readTimeoutMillis: Int = DEFAULT_READ_TIMEOUT_MILLIS,
 ) : HttpTransport {
-
-    override fun get(url: String, headers: Map<String, String>): Int {
+    override fun get(
+        url: String,
+        headers: Map<String, String>,
+    ): Int {
         val connection = URL(url).openConnection() as HttpURLConnection
         try {
             connection.requestMethod = REQUEST_METHOD_GET

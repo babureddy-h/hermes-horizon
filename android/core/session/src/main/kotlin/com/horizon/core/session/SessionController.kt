@@ -33,7 +33,6 @@ enum class SessionState {
 class SessionController(
     private val vault: CredentialVault,
 ) {
-
     private val _state = MutableStateFlow(SessionState.UNKNOWN)
 
     /** Current session position; observed by the app shell for cold-start routing. */

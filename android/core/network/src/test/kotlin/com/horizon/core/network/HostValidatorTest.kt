@@ -11,7 +11,6 @@ private const val HUGE_PORT = 70000
 private const val HINT_PORT = 8642
 
 class HostValidatorTest {
-
     @Test
     fun ipv4AddressUsesThePortHintByDefault() {
         val result = HostValidator.validate("192.168.1.10")

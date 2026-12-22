@@ -4,7 +4,6 @@ import java.io.IOException
 
 /** Result of contacting the gateway with the stored bearer token (S05 #13). */
 sealed interface ProbeOutcome {
-
     /** The gateway accepted the token (HTTP 2xx). */
     data object Connected : ProbeOutcome
 
@@ -20,12 +19,14 @@ sealed interface ProbeOutcome {
 
 /** Minimal HTTP abstraction so client logic is unit-testable without a network. */
 fun interface HttpTransport {
-
     /**
      * Performs a GET and returns the HTTP status code. Throws [IOException] when
      * the host cannot be reached. Implementations must never log request headers.
      */
-    fun get(url: String, headers: Map<String, String>): Int
+    fun get(
+        url: String,
+        headers: Map<String, String>,
+    ): Int
 }
 
 /**
@@ -36,15 +37,18 @@ fun interface HttpTransport {
  * logged, exported or shown on screen.
  */
 class GatewayClient(private val transport: HttpTransport) {
-
-    fun probeHealth(baseUrl: String, token: String): ProbeOutcome {
+    fun probeHealth(
+        baseUrl: String,
+        token: String,
+    ): ProbeOutcome {
         val url = baseUrl + HEALTH_PATH
         val headers = mapOf(AUTHORIZATION_HEADER to bearerHeaderValue(token))
-        val statusCode = try {
-            transport.get(url, headers)
-        } catch (exception: IOException) {
-            return ProbeOutcome.Unreachable(exception.message ?: NETWORK_ERROR_DETAIL)
-        }
+        val statusCode =
+            try {
+                transport.get(url, headers)
+            } catch (exception: IOException) {
+                return ProbeOutcome.Unreachable(exception.message ?: NETWORK_ERROR_DETAIL)
+            }
         return when {
             statusCode >= MIN_SUCCESSFUL_STATUS && statusCode <= MAX_SUCCESSFUL_STATUS ->
                 ProbeOutcome.Connected
