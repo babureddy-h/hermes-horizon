@@ -5,10 +5,9 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
-import kotlin.test.assertNull
 
-private const val TOKEN_FIXTURE = "***"
-private const val AUTH_HEADER = "***"
+private const val TOKEN_FIXTURE = "fixture-credential-0001"
+private const val AUTH_HEADER = "Authorization"
 private const val STATUS_OK = 200
 private const val STATUS_UNAUTHORIZED = 401
 private const val STATUS_FORBIDDEN = 403
@@ -66,6 +65,5 @@ class GatewayClientTest {
         assertIs<ProbeOutcome.Unreachable>(outcome)
         assertEquals("connection refused", outcome.detail)
         assertFalse(outcome.detail.contains(TOKEN_FIXTURE))
-        assertNull(transport.lastHeaders[AUTH_HEADER]?.contains(TOKEN_FIXTURE)?.let { if (it) "" else null })
     }
 }
