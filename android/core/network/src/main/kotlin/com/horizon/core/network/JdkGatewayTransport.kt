@@ -12,18 +12,37 @@ import java.net.URL
 class JdkGatewayTransport(
     private val connectTimeoutMillis: Int = DEFAULT_CONNECT_TIMEOUT_MILLIS,
     private val readTimeoutMillis: Int = DEFAULT_READ_TIMEOUT_MILLIS,
-) : HttpTransport {
+) : HttpTransport, PostTransport {
     override fun get(
         url: String,
         headers: Map<String, String>,
+    ): Int = request(url, headers, "GET")
+
+    override fun post(
+        url: String,
+        headers: Map<String, String>,
+        body: String,
+    ): Int = request(url, headers, "POST", body)
+
+    private fun request(
+        url: String,
+        headers: Map<String, String>,
+        method: String,
+        body: String? = null,
     ): Int {
         val connection = URL(url).openConnection() as HttpURLConnection
         try {
-            connection.requestMethod = REQUEST_METHOD_GET
+            connection.requestMethod = method
             connection.connectTimeout = connectTimeoutMillis
             connection.readTimeout = readTimeoutMillis
             connection.instanceFollowRedirects = false
             headers.forEach { (name, value) -> connection.setRequestProperty(name, value) }
+            if (body != null) {
+                val bytes = body.toByteArray(Charsets.UTF_8)
+                connection.doOutput = true
+                connection.setFixedLengthStreamingMode(bytes.size)
+                connection.outputStream.use { it.write(bytes) }
+            }
             return connection.responseCode
         } finally {
             connection.disconnect()
@@ -31,7 +50,6 @@ class JdkGatewayTransport(
     }
 
     private companion object {
-        const val REQUEST_METHOD_GET = "GET"
         const val DEFAULT_CONNECT_TIMEOUT_MILLIS = 5000
         const val DEFAULT_READ_TIMEOUT_MILLIS = 5000
     }

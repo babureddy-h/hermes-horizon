@@ -1,6 +1,7 @@
 plugins {
     alias(libs.plugins.android.library)
     alias(libs.plugins.kotlin.android)
+    alias(libs.plugins.ksp)
 }
 
 android {
@@ -23,6 +24,10 @@ kotlin {
 
 dependencies {
     api(project(":core:session"))
+    api(project(":core:network"))
+    implementation(libs.room.runtime)
+    implementation(libs.sqlcipher.android)
+    ksp(libs.room.compiler)
     implementation(libs.kotlinx.coroutines.android)
 
     testImplementation(libs.junit)

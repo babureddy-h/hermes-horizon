@@ -29,6 +29,7 @@ class ConnectionMonitor(
     private val pacer: ProbePacer = ProbePacer { delay(it) },
     private val backoff: BackoffPolicy = BackoffPolicy(),
     private val random: Random = Random.Default,
+    private val onInitialConnected: () -> Unit = {},
 ) {
     private val mutableStatus = MutableStateFlow(ConnectionStatus.UNKNOWN)
     private val mutableLastFailure = MutableStateFlow<ConnectionFailureReport?>(null)
@@ -78,8 +79,12 @@ class ConnectionMonitor(
                     probe()
                 }
             val quality = sample.quality()
+            val previous = machine.status
             val update = machine.onSample(sample)
             if (!publish(sample, quality, update.status, currentGeneration)) return
+            if (previous == ConnectionStatus.UNKNOWN && update.status == ConnectionStatus.CONNECTED) {
+                onInitialConnected()
+            }
             if (update.recovered) mutableRecoveries.emit(Unit)
             if (quality == ProbeQuality.GOOD) offlineAttempts = 0
             val paused = quality == ProbeQuality.PAUSE
