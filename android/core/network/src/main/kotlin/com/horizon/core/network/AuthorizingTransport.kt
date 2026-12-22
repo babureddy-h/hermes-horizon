@@ -38,10 +38,10 @@ class AuthorizingTransport(
         url: String,
         headers: Map<String, String>,
     ): Int {
-        val token = bearerProvider.bearerOrNull() ?: throw GatewayLockedException()
+        val bearer = bearerProvider.bearerOrNull() ?: throw GatewayLockedException()
         val stamped =
             headers.filterKeys { !it.equals(AuthHeaders.NAME, ignoreCase = true) } +
-                (AuthHeaders.NAME to AuthHeaders.value(token))
+                (AuthHeaders.NAME to AuthHeaders.value(bearer))
         val status = delegate.get(url, stamped)
         if (status == UNAUTHORIZED_STATUS) onUnauthorized()
         return status

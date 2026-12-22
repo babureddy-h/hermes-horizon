@@ -60,21 +60,22 @@ class GatewayClient(private val transport: HttpTransport) {
         baseUrl: String,
         headers: Map<String, String>,
     ): ProbeOutcome {
-        val statusCode =
-            try {
-                transport.get(baseUrl + HEALTH_PATH, headers)
-            } catch (exception: GatewayLockedException) {
-                return ProbeOutcome.TrafficHalted
-            } catch (exception: IOException) {
-                return ProbeOutcome.Unreachable(exception.message ?: NETWORK_ERROR_DETAIL)
-            }
-        return when {
+        return try {
+            classify(transport.get(baseUrl + HEALTH_PATH, headers))
+        } catch (ignored: GatewayLockedException) {
+            ProbeOutcome.TrafficHalted
+        } catch (exception: IOException) {
+            ProbeOutcome.Unreachable(exception.message ?: NETWORK_ERROR_DETAIL)
+        }
+    }
+
+    private fun classify(statusCode: Int): ProbeOutcome =
+        when {
             statusCode >= MIN_SUCCESSFUL_STATUS && statusCode <= MAX_SUCCESSFUL_STATUS ->
                 ProbeOutcome.Connected
             statusCode == UNAUTHORIZED_STATUS -> ProbeOutcome.Unauthorized
             else -> ProbeOutcome.UnexpectedStatus(statusCode)
         }
-    }
 
     private companion object {
         const val HEALTH_PATH = "/v1/health"
