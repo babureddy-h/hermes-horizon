@@ -67,6 +67,12 @@ ALLOW_PREFIXES = (
     "org.reactivestreams",
     "io.coil-kt.",
     "org.jetbrains.compose.",
+    # SQLCipher Community Edition — BSD-style license, local encrypted-database
+    # engine, no network/telemetry capability; owner-sanctioned 2026-12-22
+    # (Option 1). Group prefix matching coordinate form
+    # "net.zetetic:sqlcipher-android:<v>" (style of "javax.inject" above).
+    # Step 3.2:3 / Batch B002.
+    "net.zetetic",
 )
 
 #: A resolved gradle coordinate: group:artifact:version.
