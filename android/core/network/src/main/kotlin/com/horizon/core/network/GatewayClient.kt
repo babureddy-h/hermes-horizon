@@ -1,6 +1,10 @@
 package com.horizon.core.network
 
 import java.io.IOException
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import javax.net.ssl.SSLException
 
 /** Result of contacting the gateway with the stored bearer token (S05 #13). */
 sealed interface ProbeOutcome {
@@ -14,10 +18,30 @@ sealed interface ProbeOutcome {
     data class UnexpectedStatus(val statusCode: Int) : ProbeOutcome
 
     /** The gateway could not be reached at all. */
-    data class Unreachable(val detail: String) : ProbeOutcome
+    data class Unreachable(
+        val detail: String,
+        val issue: ReachabilityIssue = ReachabilityIssue.UNKNOWN,
+    ) : ProbeOutcome {
+        // Preserve the original value identity. The issue is additive diagnostic metadata.
+        override fun equals(other: Any?): Boolean = other is Unreachable && detail == other.detail
+
+        override fun hashCode(): Int = detail.hashCode()
+
+        override fun toString(): String = "Unreachable(issue=$issue)"
+    }
 
     /** The session is locked out or unpaired: no request was sent. */
     data object TrafficHalted : ProbeOutcome
+}
+
+/** Sanitized transport failure types for connection testing (S07 #15, R-005). */
+enum class ReachabilityIssue {
+    DNS,
+    CONNECTION_REFUSED,
+    TIMEOUT,
+    TLS,
+    NETWORK,
+    UNKNOWN,
 }
 
 /** Minimal HTTP abstraction so client logic is unit-testable without a network. */
@@ -64,10 +88,19 @@ class GatewayClient(private val transport: HttpTransport) {
             classify(transport.get(baseUrl + HEALTH_PATH, headers))
         } catch (ignored: GatewayLockedException) {
             ProbeOutcome.TrafficHalted
-        } catch (ignored: IOException) {
-            ProbeOutcome.Unreachable(NETWORK_ERROR_DETAIL)
+        } catch (failure: IOException) {
+            ProbeOutcome.Unreachable(NETWORK_ERROR_DETAIL, reachabilityIssue(failure))
         }
     }
+
+    private fun reachabilityIssue(failure: IOException): ReachabilityIssue =
+        when (failure) {
+            is UnknownHostException -> ReachabilityIssue.DNS
+            is ConnectException -> ReachabilityIssue.CONNECTION_REFUSED
+            is SocketTimeoutException -> ReachabilityIssue.TIMEOUT
+            is SSLException -> ReachabilityIssue.TLS
+            else -> ReachabilityIssue.NETWORK
+        }
 
     private fun classify(statusCode: Int): ProbeOutcome =
         when {

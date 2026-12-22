@@ -6,8 +6,8 @@ import java.net.URL
 /**
  * [HttpTransport] backed by [HttpURLConnection] — deliberately dependency-free so
  * the sandboxed build loop adds no new coordinates. Timeouts keep a dead gateway
- * from hanging the UI; unreachable is reported honestly and never retried
- * silently (automatic reconnect belongs to story S08, Batch B002 part 2).
+ * from hanging the UI. Each call makes one request. [ConnectionMonitor] handles
+ * automatic reconnect (S08 #16, R-006).
  */
 class JdkGatewayTransport(
     private val connectTimeoutMillis: Int = DEFAULT_CONNECT_TIMEOUT_MILLIS,

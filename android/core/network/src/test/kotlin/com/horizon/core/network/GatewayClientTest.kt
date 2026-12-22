@@ -1,6 +1,10 @@
 package com.horizon.core.network
 
 import java.io.IOException
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import javax.net.ssl.SSLException
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -72,5 +76,24 @@ class GatewayClientTest {
         assertEquals("Network error", outcome.detail)
         assertFalse(outcome.detail.contains(TOKEN_FIXTURE))
         assertFalse(outcome.toString().contains(TOKEN_FIXTURE))
+    }
+
+    @Test
+    fun ioFailureSubtypesExposeOnlySanitizedReachabilityMetadata() {
+        val issues =
+            mapOf(
+                UnknownHostException(TOKEN_FIXTURE) to ReachabilityIssue.DNS,
+                ConnectException(TOKEN_FIXTURE) to ReachabilityIssue.CONNECTION_REFUSED,
+                SocketTimeoutException(TOKEN_FIXTURE) to ReachabilityIssue.TIMEOUT,
+                SSLException(TOKEN_FIXTURE) to ReachabilityIssue.TLS,
+                IOException(TOKEN_FIXTURE) to ReachabilityIssue.NETWORK,
+            )
+        issues.forEach { (failure, issue) ->
+            val client = GatewayClient(HttpTransport { _, _ -> throw failure })
+            val outcome = assertIs<ProbeOutcome.Unreachable>(client.probePairedGateway("https://mac.local:8642"))
+            assertEquals(issue, outcome.issue)
+            assertEquals(ProbeOutcome.Unreachable("Network error"), outcome)
+            assertFalse(outcome.toString().contains(TOKEN_FIXTURE))
+        }
     }
 }
