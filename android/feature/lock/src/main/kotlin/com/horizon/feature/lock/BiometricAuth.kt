@@ -1,12 +1,15 @@
 package com.horizon.feature.lock
 
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG
 import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_WEAK
 import androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.Lifecycle
 
 /**
  * Decides the negative-button label for the unlock prompt.
@@ -54,11 +57,25 @@ class BiometricAuth(
     private val controller: AuthController,
 ) {
     private var activePrompt: BiometricPrompt? = null
+    private val retryHandler = Handler(Looper.getMainLooper())
+    private var pendingRetry: Runnable? = null
+    private var transientRetriesUsed = 0
 
+    /** Starts a fresh prompt with the full automatic retry budget. */
     fun prompt() {
+        clearPendingRetry()
+        transientRetriesUsed = 0
+        attemptPrompt()
+    }
+
+    private fun attemptPrompt() {
         val executor = ContextCompat.getMainExecutor(activity)
         val callback =
             object : BiometricPrompt.AuthenticationCallback() {
+                /**
+                 * Single convergence point for every credential success, including SystemUI
+                 * device-credential fallback (D-001 round 2, guarantee #3).
+                 */
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
                     activePrompt = null
                     controller.unlock()
@@ -74,15 +91,11 @@ class BiometricAuth(
                     errString: CharSequence,
                 ) {
                     activePrompt = null
-                    when (errorCode) {
-                        BiometricPrompt.ERROR_USER_CANCELED,
-                        BiometricPrompt.ERROR_NEGATIVE_BUTTON,
-                        BiometricPrompt.ERROR_CANCELED,
-                        BiometricPrompt.ERROR_TIMEOUT,
-                        BiometricPrompt.ERROR_LOCKOUT,
-                        ->
+                    when (PromptGate.onTransientError(transientRetriesUsed, errorCode)) {
+                        PromptGate.RetryDecision.RETRY -> scheduleTransientRetry()
+                        PromptGate.RetryDecision.ACCEPT_USER_OUTCOME ->
                             controller.updateLockedStatus(AuthController.STATUS_RETRY_REQUIRED)
-                        else ->
+                        PromptGate.RetryDecision.GIVE_UP_UNAVAILABLE ->
                             controller.updateLockedStatus(AuthController.STATUS_UNAVAILABLE)
                     }
                 }
@@ -103,7 +116,46 @@ class BiometricAuth(
         biometricPrompt.authenticate(promptInfo)
     }
 
+    private fun clearPendingRetry() {
+        pendingRetry?.let { retryHandler.removeCallbacks(it) }
+        pendingRetry = null
+    }
+
+    private fun scheduleTransientRetry() {
+        if (controller.state.value != AuthState.LOCKED) return
+        val delayMs = PromptGate.retryDelayMs(transientRetriesUsed)
+        transientRetriesUsed += 1
+        val runnable = Runnable {
+            if (controller.state.value != AuthState.LOCKED) {
+                pendingRetry = null
+                return@Runnable
+            }
+            if (activityIsResumed()) {
+                pendingRetry = null
+                attemptPrompt()
+            }
+            // Keep the retry pending for flushResumeRetry() if the host is paused.
+        }
+        clearPendingRetry()
+        pendingRetry = runnable
+        retryHandler.postDelayed(runnable, delayMs)
+    }
+
+    /** Runs a pending retry when the locked host returns to RESUMED. */
+    fun flushResumeRetry() {
+        val runnable = pendingRetry ?: return
+        if (controller.state.value == AuthState.LOCKED && activityIsResumed()) {
+            pendingRetry = null
+            retryHandler.removeCallbacks(runnable)
+            attemptPrompt()
+        }
+    }
+
+    private fun activityIsResumed(): Boolean =
+        activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+
     fun cancel() {
+        clearPendingRetry()
         activePrompt?.cancelAuthentication()
         activePrompt = null
     }
