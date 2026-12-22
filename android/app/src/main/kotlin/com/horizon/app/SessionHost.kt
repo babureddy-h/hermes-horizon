@@ -13,7 +13,10 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
@@ -23,6 +26,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.horizon.core.session.SessionController
 import com.horizon.core.session.SessionState
 import com.horizon.feature.onboarding.SetupScreen
+import com.horizon.feature.settings.HostEditScreen
 import com.horizon.ui.CardSurface
 import com.horizon.ui.PrimaryButton
 import com.horizon.ui.ThemeRegistry
@@ -65,10 +69,24 @@ private fun StatusPlaceholder(
     }
 }
 
-/** Honest placeholder until the real settings screen lands (S04). */
+/** Paired landing: shows the host and toggles between the home card and the host editor. */
 @Suppress("FunctionNaming", "ktlint:standard:function-naming")
 @Composable
 private fun PairedHome(controller: SessionController) {
+    var editing by remember { mutableStateOf(false) }
+    if (editing) {
+        HostEditScreen(onDone = { editing = false })
+    } else {
+        PairedHomeBody(controller = controller, onEdit = { editing = true })
+    }
+}
+
+@Suppress("FunctionNaming", "ktlint:standard:function-naming")
+@Composable
+private fun PairedHomeBody(
+    controller: SessionController,
+    onEdit: () -> Unit,
+) {
     val scope = rememberCoroutineScope()
     Box(
         modifier =
@@ -104,6 +122,15 @@ private fun PairedHome(controller: SessionController) {
                 )
                 Spacer(modifier = Modifier.height(ThemeRegistry.spacing.xl.dp))
                 PrimaryButton(
+                    label = EDIT_LABEL,
+                    onClick = onEdit,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .semantics { contentDescription = DESC_EDIT },
+                )
+                Spacer(modifier = Modifier.height(ThemeRegistry.spacing.sm.dp))
+                PrimaryButton(
                     label = REMOVE_LABEL,
                     onClick = { scope.launch(Dispatchers.IO) { controller.forget() } },
                     modifier =
@@ -119,9 +146,11 @@ private fun PairedHome(controller: SessionController) {
 private const val PREPARING_TEXT = "Preparing…"
 private const val LOCKED_OUT_TEXT = "Locked out — secure re-entry arrives in a later step"
 private const val PAIRED_TITLE = "Connected"
+private const val EDIT_LABEL = "Edit Mac address"
 private const val REMOVE_LABEL = "Remove credentials"
 private const val DESC_UNLOCKED = "horizon_unlocked"
 private const val DESC_PAIRED_HOME = "horizon_paired_home"
+private const val DESC_EDIT = "horizon_settings_edit_button"
 private const val DESC_REMOVE = "horizon_remove_credentials_button"
 private const val DESC_PREPARING = "horizon_session_preparing"
 private const val DESC_LOCKED_OUT = "horizon_session_locked_out"

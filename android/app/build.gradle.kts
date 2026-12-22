@@ -61,6 +61,7 @@ dependencies {
     implementation(project(":core:storage"))
     implementation(project(":feature:lock"))
     implementation(project(":feature:onboarding"))
+    implementation(project(":feature:settings"))
     implementation(libs.javax.inject)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
