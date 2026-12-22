@@ -117,7 +117,7 @@ fun SetupContent(
                         Modifier
                             .fillMaxWidth()
                             .heightIn(min = ThemeRegistry.fieldHeight)
-                            .semantics { contentDescription = DESC_TOKEN },
+                            .semantics { contentDescription = DESC_KEY_FIELD },
                     label = { Text(TOKEN_LABEL) },
                     isError = state.tokenError != null,
                     supportingText = state.tokenError?.let { error -> { Text(error) } },
@@ -176,7 +176,7 @@ private const val VERIFY_LABEL = "Verify connection"
 private const val SAVE_LABEL = "Save"
 private const val DESC_SCREEN = "horizon_setup_screen"
 private const val DESC_HOST = "horizon_setup_host_field"
-private const val DESC_TOKEN = "horizon_setup_token_field"
+private const val DESC_KEY_FIELD = "horizon_setup_token_field"
 private const val DESC_VERIFY = "horizon_setup_verify_button"
 private const val DESC_SAVE = "horizon_setup_save_button"
 private const val DISABLED_ALPHA = 0.4f
