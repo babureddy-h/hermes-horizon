@@ -5,6 +5,8 @@ import android.app.KeyguardManager
 import android.content.Context
 import android.content.IntentFilter
 import android.os.Build
+import android.os.SystemClock
+import android.util.Log
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
@@ -138,9 +140,14 @@ class HorizonApp :
 
     override fun onCreate() {
         super.onCreate()
+        ColdStartKeyguardSnapshot.setEventSink { message -> Log.d(ColdStartKeyguardSnapshot.LOG_TAG, message) }
         runCatching {
             getSystemService(KeyguardManager::class.java)?.let { keyguard ->
-                ColdStartKeyguardSnapshot.record(locked = keyguard.isKeyguardLocked, secure = keyguard.isKeyguardSecure)
+                ColdStartKeyguardSnapshot.record(
+                    locked = keyguard.isKeyguardLocked,
+                    secure = keyguard.isKeyguardSecure,
+                    sampledAtMillis = SystemClock.elapsedRealtime(),
+                )
             }
         }
         offlineQueue.start(connectionMonitor.recoveries)
