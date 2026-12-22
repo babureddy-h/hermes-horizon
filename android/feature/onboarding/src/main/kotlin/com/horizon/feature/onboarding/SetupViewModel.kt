@@ -30,6 +30,19 @@ data class SetupUiState(
     override fun toString(): String = "SetupUiState(host=$host, busy=$busy, canSave=$canSave)"
 }
 
+internal fun SetupUiState.withValidation(): SetupUiState {
+    val result = SetupValidation.validate(host, token)
+    return if (result is SetupValidation.Result.Invalid) {
+        copy(
+            hostError = if (host.isBlank()) null else result.hostError,
+            tokenError = if (token.isBlank()) null else result.tokenError,
+            canSave = false,
+        )
+    } else {
+        copy(hostError = null, tokenError = null, canSave = true)
+    }
+}
+
 class SetupViewModel(
     private val owner: SetupOwner,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
@@ -84,25 +97,13 @@ class SetupViewModel(
         }
     }
 
-    private fun SetupUiState.withValidation(): SetupUiState {
-        val result = SetupValidation.validate(host, token)
-        return if (result is SetupValidation.Result.Invalid) {
-            copy(
-                hostError = if (host.isBlank()) null else result.hostError,
-                tokenError = if (token.isBlank()) null else result.tokenError,
-                canSave = false,
-            )
-        } else {
-            copy(hostError = null, tokenError = null, canSave = true)
-        }
-    }
-
     companion object {
         const val STATUS_CHECKING = "Checking connection…"
         const val STATUS_CONNECTED = "Connected to your Mac."
         const val STATUS_REJECTED = "Your Mac rejected these credentials."
         const val STATUS_UNEXPECTED = "Your Mac answered, but not as expected."
         const val STATUS_UNREACHABLE = "Couldn't reach your Mac."
+        const val STATUS_HALTED = "Session locked — re-enter your credentials."
         const val SAVE_FAILED = "Couldn't store the credentials securely. Try again."
         private const val UNREACHABLE_DETAIL = "Probe failed"
 
@@ -112,6 +113,7 @@ class SetupViewModel(
                 ProbeOutcome.Unauthorized -> STATUS_REJECTED
                 is ProbeOutcome.UnexpectedStatus -> STATUS_UNEXPECTED
                 is ProbeOutcome.Unreachable -> STATUS_UNREACHABLE
+                ProbeOutcome.TrafficHalted -> STATUS_HALTED
             }
 
         val Factory: ViewModelProvider.Factory =

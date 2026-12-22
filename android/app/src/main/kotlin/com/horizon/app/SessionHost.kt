@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.horizon.core.session.SessionController
 import com.horizon.core.session.SessionState
+import com.horizon.feature.onboarding.ReEntryScreen
 import com.horizon.feature.onboarding.SetupScreen
 import com.horizon.feature.settings.HostEditScreen
 import com.horizon.ui.CardSurface
@@ -42,7 +43,7 @@ fun SessionHost(controller: SessionController) {
         SessionState.UNKNOWN -> StatusPlaceholder(text = PREPARING_TEXT, tag = DESC_PREPARING)
         SessionState.UNPAIRED -> SetupScreen()
         SessionState.PAIRED -> PairedHome(controller)
-        SessionState.LOCKED_OUT -> StatusPlaceholder(text = LOCKED_OUT_TEXT, tag = DESC_LOCKED_OUT)
+        SessionState.LOCKED_OUT -> ReEntryScreen()
     }
 }
 
@@ -144,7 +145,6 @@ private fun PairedHomeBody(
 }
 
 private const val PREPARING_TEXT = "Preparing…"
-private const val LOCKED_OUT_TEXT = "Locked out — secure re-entry arrives in a later step"
 private const val PAIRED_TITLE = "Connected"
 private const val EDIT_LABEL = "Edit Mac address"
 private const val REMOVE_LABEL = "Remove credentials"
@@ -153,4 +153,3 @@ private const val DESC_PAIRED_HOME = "horizon_paired_home"
 private const val DESC_EDIT = "horizon_settings_edit_button"
 private const val DESC_REMOVE = "horizon_remove_credentials_button"
 private const val DESC_PREPARING = "horizon_session_preparing"
-private const val DESC_LOCKED_OUT = "horizon_session_locked_out"

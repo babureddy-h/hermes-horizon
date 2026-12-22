@@ -49,7 +49,16 @@ fun SetupScreen(viewModel: SetupViewModel = viewModel(factory = SetupViewModel.F
     )
 }
 
-@Suppress("FunctionNaming", "ktlint:standard:function-naming", "LongMethod")
+/** Presentation variants of [SetupContent]; defaults are the first-run setup look. */
+data class SetupChrome(
+    val banner: String? = null,
+    val screenTag: String = DESC_SCREEN,
+    val saveLabel: String = SAVE_LABEL,
+    val saveTag: String = DESC_SAVE,
+    val extraActions: (@Composable () -> Unit)? = null,
+)
+
+@Suppress("FunctionNaming", "ktlint:standard:function-naming", "LongMethod", "LongParameterList")
 @Composable
 fun SetupContent(
     state: SetupUiState,
@@ -57,6 +66,7 @@ fun SetupContent(
     onTokenChange: (String) -> Unit,
     onVerify: () -> Unit,
     onSave: () -> Unit,
+    chrome: SetupChrome = SetupChrome(),
 ) {
     // PrimaryButton (:core:ui) has no enabled flag; disable via click gate, alpha and semantics.
     val saveEnabled = state.canSave && !state.busy
@@ -67,7 +77,7 @@ fun SetupContent(
                 .background(ThemeRegistry.colorScheme.background)
                 .padding(ThemeRegistry.lockScreenPadding)
                 .imePadding()
-                .semantics { contentDescription = DESC_SCREEN },
+                .semantics { contentDescription = chrome.screenTag },
         contentAlignment = Alignment.Center,
     ) {
         CardSurface(
@@ -91,6 +101,14 @@ fun SetupContent(
                     style = ThemeRegistry.typography.bodyMedium,
                     color = ThemeRegistry.palette.inkMuted,
                 )
+                chrome.banner?.let { banner ->
+                    Spacer(modifier = Modifier.height(ThemeRegistry.spacing.md.dp))
+                    Text(
+                        text = banner,
+                        style = ThemeRegistry.typography.bodyMedium,
+                        color = ThemeRegistry.palette.danger,
+                    )
+                }
                 Spacer(modifier = Modifier.height(ThemeRegistry.spacing.lg.dp))
                 OutlinedTextField(
                     value = state.host,
@@ -151,17 +169,21 @@ fun SetupContent(
                 )
                 Spacer(modifier = Modifier.height(ThemeRegistry.spacing.sm.dp))
                 PrimaryButton(
-                    label = SAVE_LABEL,
+                    label = chrome.saveLabel,
                     onClick = { if (saveEnabled) onSave() },
                     modifier =
                         Modifier
                             .fillMaxWidth()
                             .alpha(if (saveEnabled) 1f else DISABLED_ALPHA)
                             .semantics {
-                                contentDescription = DESC_SAVE
+                                contentDescription = chrome.saveTag
                                 if (!saveEnabled) disabled()
                             },
                 )
+                chrome.extraActions?.let { actions ->
+                    Spacer(modifier = Modifier.height(ThemeRegistry.spacing.sm.dp))
+                    actions()
+                }
             }
         }
     }
