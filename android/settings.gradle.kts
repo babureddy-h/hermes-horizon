@@ -22,6 +22,7 @@ include(
     ":core:design",
     ":core:ui",
     ":core:network",
+    ":core:session",
     ":core:storage",
     ":feature:lock",
     ":feature:onboarding",

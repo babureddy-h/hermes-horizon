@@ -53,7 +53,12 @@ class SessionController(
 
     /** Reads persisted credentials; a missing or unreadable vault means UNPAIRED. */
     fun restore() {
-        val restored = runCatching { vault.load() }.getOrNull()
+        val loadResult = runCatching { vault.load() }
+        val restored = loadResult.getOrNull()
+        if (loadResult.isFailure) {
+            // Unreadable blob is dead: drop it so it cannot wedge future startups.
+            runCatching { vault.clear() }
+        }
         if (restored == null) {
             activeBearer = null
             lastKnownHost = null

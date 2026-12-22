@@ -11,8 +11,9 @@ data class StoredCredential(
     val port: Int,
     val bearer: String,
 ) {
-    override fun toString(): String =
-        "StoredCredential(host=$host, port=$port, bearer=
+    override fun toString(): String = "StoredCredential(host=$host, port=$port, bearer=" + MASK + ")"
 
-****)"
+    private companion object {
+        const val MASK = "****"
+    }
 }
