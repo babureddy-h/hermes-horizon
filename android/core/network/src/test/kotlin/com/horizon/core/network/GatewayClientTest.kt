@@ -65,11 +65,12 @@ class GatewayClientTest {
         val transport =
             RecordingTransport(
                 status = STATUS_OK,
-                failure = IOException("connection refused"),
+                failure = IOException("connection refused for $TOKEN_FIXTURE"),
             )
         val outcome = GatewayClient(transport).probeHealth("https://mac.local:8642", TOKEN_FIXTURE)
         assertIs<ProbeOutcome.Unreachable>(outcome)
-        assertEquals("connection refused", outcome.detail)
+        assertEquals("Network error", outcome.detail)
         assertFalse(outcome.detail.contains(TOKEN_FIXTURE))
+        assertFalse(outcome.toString().contains(TOKEN_FIXTURE))
     }
 }

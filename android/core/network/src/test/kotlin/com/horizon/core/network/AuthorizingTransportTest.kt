@@ -38,9 +38,14 @@ class AuthorizingTransportTest {
     private class Harness(
         val delegate: FakeTransport,
         var token: String? = FIXTURE,
+        onUnauthorized: Harness.() -> Unit = {},
     ) {
         var lockouts = 0
-        val transport = AuthorizingTransport(delegate, { token }) { lockouts++ }
+        val transport =
+            AuthorizingTransport(delegate, { token }) {
+                lockouts++
+                onUnauthorized()
+            }
     }
 
     @Test
@@ -68,11 +73,9 @@ class AuthorizingTransportTest {
 
     @Test
     fun unauthorizedLocksOutOnceAndHaltsAllTraffic() {
-        val h = Harness(FakeTransport(status = STATUS_UNAUTHORIZED))
-        h.transport.also { assertEquals(STATUS_UNAUTHORIZED, it.get(BASE, emptyMap())) }
+        val h = Harness(FakeTransport(status = STATUS_UNAUTHORIZED)) { token = null }
+        assertEquals(STATUS_UNAUTHORIZED, h.transport.get(BASE, emptyMap()))
         assertEquals(1, h.lockouts)
-        // The session drops its bearer on lockout; model that here.
-        h.token = null
         assertFailsWith<GatewayLockedException> { h.transport.get(BASE, emptyMap()) }
         assertEquals(1, h.delegate.calls)
         assertEquals(1, h.lockouts)
@@ -106,9 +109,10 @@ class AuthorizingTransportTest {
         assertEquals(ProbeOutcome.UnexpectedStatus(STATUS_SERVER_ERROR), outcome(server))
         assertEquals(0, server.lockouts)
 
-        val io = Harness(FakeTransport(failure = IOException("connection refused")))
+        val io = Harness(FakeTransport(failure = IOException("connection refused for $FIXTURE")))
         val unreachable = outcome(io)
         assertIs<ProbeOutcome.Unreachable>(unreachable)
+        assertFalse(unreachable.detail.contains(FIXTURE))
         assertEquals(0, io.lockouts)
 
         val locked = Harness(FakeTransport(), token = null)

@@ -24,6 +24,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class HorizonApp :
     Application(),
@@ -49,12 +50,15 @@ class HorizonApp :
      * with zero network I/O until re-pairing ([SessionController.markPaired]) succeeds,
      * at which point traffic resumes naturally.
      */
-    private val pairedGatewayClient =
+    private val pairedGatewayClient by lazy {
         GatewayClient(
-            AuthorizingTransport(JdkGatewayTransport(), { sessionController.bearerOrNull() }) {
-                applicationScope.launch(Dispatchers.IO) { sessionController.onUnauthorized() }
-            },
+            AuthorizingTransport(
+                JdkGatewayTransport(),
+                sessionController::bearerOrNull,
+                sessionController::onUnauthorized,
+            ),
         )
+    }
 
     private val credentialStore: CredentialStore by lazy {
         CredentialStore.forContext(this, AndroidKeystoreCipher())
@@ -90,13 +94,16 @@ class HorizonApp :
 
     /**
      * Authenticated steady-state probe of the paired gateway (bearer from the vault via
-     * [AuthorizingTransport]). Unknown or invalid host yields [ProbeOutcome.Unreachable].
+     * [AuthorizingTransport]). The request and 401 invalidation run on IO, and the
+     * invalidation completes before the 401 outcome returns.
+     * Unknown or invalid host yields [ProbeOutcome.Unreachable].
      */
     suspend fun pingPairedGateway(): ProbeOutcome {
         val host = sessionController.knownHostOrNull() ?: return ProbeOutcome.Unreachable(NO_HOST_DETAIL)
         val target = sessionController.knownPort()?.let { "$host:$it" } ?: host
         return when (val validated = HostValidator.validate(target)) {
-            is HostValidation.Valid -> pairedGatewayClient.probePairedGateway(validated.baseUrl)
+            is HostValidation.Valid ->
+                withContext(Dispatchers.IO) { pairedGatewayClient.probePairedGateway(validated.baseUrl) }
             is HostValidation.Invalid -> ProbeOutcome.Unreachable(NO_HOST_DETAIL)
         }
     }

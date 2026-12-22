@@ -64,8 +64,8 @@ class GatewayClient(private val transport: HttpTransport) {
             classify(transport.get(baseUrl + HEALTH_PATH, headers))
         } catch (ignored: GatewayLockedException) {
             ProbeOutcome.TrafficHalted
-        } catch (exception: IOException) {
-            ProbeOutcome.Unreachable(exception.message ?: NETWORK_ERROR_DETAIL)
+        } catch (ignored: IOException) {
+            ProbeOutcome.Unreachable(NETWORK_ERROR_DETAIL)
         }
     }
 
