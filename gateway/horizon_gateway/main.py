@@ -24,8 +24,7 @@ V1_PREFIX = "/v1"
 @app.middleware("http")
 async def require_bearer_for_v1(request: Request, call_next):  # type: ignore[no-untyped-def]
     """Guard every /v1 path; fails closed when HORIZON_GATEWAY_BEARER is unset."""
-    path = request.url.path
-    if path == V1_PREFIX or path.startswith(V1_PREFIX + "/"):
+    if request.url.path.startswith(V1_PREFIX):
         provided = extract_bearer(request.headers.get("authorization"))
         if not is_authorized(provided, expected_token()):
             return JSONResponse(

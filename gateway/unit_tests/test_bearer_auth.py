@@ -52,7 +52,8 @@ def test_v1_health_correct_token_is_200_without_token_in_body(client: TestClient
 
 
 def test_unknown_v1_paths_are_guarded(client: TestClient) -> None:
-    assert client.get("/v1/anything").status_code == 401
+    for path in ("/v1", "/v1/anything", "/v10"):
+        assert client.get(path).status_code == 401
 
 
 def test_fail_closed_when_env_unset(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -79,6 +80,8 @@ def test_fail_closed_when_env_unset(monkeypatch: pytest.MonkeyPatch) -> None:
         (f"Basic {FIXTURE}", None),
         (f"Token {FIXTURE}", None),
         (f"Bearer {FIXTURE} extra", None),
+        (f"Bearer {FIXTURE},", None),
+        pytest.param(f"Bearer {FIXTURE}==", f"{FIXTURE}==", id="padded-bearer"),
     ],
 )
 def test_extract_bearer(header: str | None, expected: str | None) -> None:

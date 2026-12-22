@@ -8,9 +8,11 @@ from __future__ import annotations
 
 import hmac
 import os
+import re
 
 BEARER_ENV = "HORIZON_GATEWAY_BEARER"
 _SCHEME = "bearer"
+_BEARER_PATTERN = re.compile(r"[A-Za-z0-9._~+/\-]+=*")
 
 
 def expected_token() -> str | None:
@@ -28,7 +30,7 @@ def extract_bearer(authorization_header: str | None) -> str | None:
         return None
     scheme, credential = parts
     credential = credential.strip()
-    if scheme.lower() != _SCHEME or not credential or any(ch.isspace() for ch in credential):
+    if scheme.lower() != _SCHEME or _BEARER_PATTERN.fullmatch(credential) is None:
         return None
     return credential
 
