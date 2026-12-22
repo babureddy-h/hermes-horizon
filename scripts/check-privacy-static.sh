@@ -83,6 +83,21 @@ if [[ -n "$RAW_SECRET_CANDIDATES" ]]; then
   fi
 fi
 
+# 4. Mesh boundary: gateway entry point must use the private bind policy.
+GATEWAY_SOURCE="$REPO_ROOT/gateway/horizon_gateway"
+if ! grep -qE '^HOST[[:space:]]*=[[:space:]]*resolve_bind_host\(' "$GATEWAY_SOURCE/main.py"; then
+  report_finding "Mesh boundary: gateway HOST must use resolve_bind_host."
+fi
+
+if grep -nE '(^|[^0-9.])0\.0\.0\.0([^0-9.]|$)' "$GATEWAY_SOURCE"/*.py >&2; then
+  report_finding "Mesh boundary: wildcard IPv4 bind literal in gateway source."
+else
+  GREP_RC=$?
+  if [[ "$GREP_RC" -ne 1 ]]; then
+    report_finding "Mesh boundary: could not scan gateway source."
+  fi
+fi
+
 if [[ "$FINDINGS" -gt 0 ]]; then
   echo "Privacy static check FAILED with $FINDINGS finding(s)." >&2
   exit 1

@@ -8,23 +8,32 @@ import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import com.horizon.app.seam.SeamReceiver
+import com.horizon.core.network.AuthorizingPostTransport
 import com.horizon.core.network.AuthorizingTransport
 import com.horizon.core.network.ConnectionFailureClassifier
 import com.horizon.core.network.ConnectionMonitor
 import com.horizon.core.network.ConnectionTestResult
 import com.horizon.core.network.GatewayClient
+import com.horizon.core.network.GatewayLockedException
+import com.horizon.core.network.GatewayMessagePoster
 import com.horizon.core.network.HostValidation
 import com.horizon.core.network.HostValidator
 import com.horizon.core.network.JdkGatewayTransport
 import com.horizon.core.network.ProbeOutcome
 import com.horizon.core.network.ProbeSample
 import com.horizon.core.session.CredentialVault
+import com.horizon.core.session.DeviceRole
+import com.horizon.core.session.DeviceRoleProvider
+import com.horizon.core.session.MeshAccessController
 import com.horizon.core.session.PendingItemRegistry
 import com.horizon.core.session.SessionController
 import com.horizon.core.session.SessionControllerOwner
 import com.horizon.core.session.SessionState
 import com.horizon.core.storage.AndroidKeystoreCipher
 import com.horizon.core.storage.CredentialStore
+import com.horizon.core.storage.MeshConsentStore
+import com.horizon.core.storage.outbox.OfflineQueueCoordinator
+import com.horizon.core.storage.outbox.SqlCipherOutboxStore
 import com.horizon.feature.lock.AuthController
 import com.horizon.feature.lock.AuthControllerOwner
 import com.horizon.feature.onboarding.SetupOwner
@@ -56,7 +65,11 @@ class HorizonApp :
 
     /** Live gateway status and silent reconnect for the paired shell (S06 #14 and S08 #16). */
     val connectionMonitor: ConnectionMonitor by lazy {
-        ConnectionMonitor(probe = ::samplePairedGateway, scope = applicationScope)
+        ConnectionMonitor(
+            probe = ::samplePairedGateway,
+            scope = applicationScope,
+            onInitialConnected = { applicationScope.launch { offlineQueue.flush() } },
+        )
     }
 
     /**
@@ -76,15 +89,45 @@ class HorizonApp :
     private val pairedGatewayClient by lazy {
         GatewayClient(
             AuthorizingTransport(
-                JdkGatewayTransport(),
+                gatewayTransport,
                 sessionController::bearerOrNull,
                 sessionController::onUnauthorized,
             ),
         )
     }
 
+    private val gatewayTransport = JdkGatewayTransport()
+    private val keystoreCipher by lazy { AndroidKeystoreCipher() }
+
+    /** Persistent offline input queue (Step 3.2:2 / Batch B002, R-007). */
+    val offlineQueue: OfflineQueueCoordinator by lazy {
+        val transport =
+            AuthorizingPostTransport(
+                gatewayTransport,
+                sessionController::bearerOrNull,
+                sessionController::onUnauthorized,
+            )
+        OfflineQueueCoordinator(
+            SqlCipherOutboxStore(this, keystoreCipher),
+            GatewayMessagePoster(transport) {
+                if (sessionController.bearerOrNull() == null) throw GatewayLockedException()
+                checkNotNull(pairedBaseUrl()) { NO_HOST_DETAIL }
+            },
+            applicationScope,
+        )
+    }
+
+    /** Consent for the current owner-only pairing flow (Step 3.2:2 / Batch B002, R-008). */
+    override val meshAccessController: MeshAccessController by lazy {
+        MeshAccessController(
+            MeshConsentStore(this, keystoreCipher),
+            DeviceRoleProvider { DeviceRole.OWNER },
+            applicationScope,
+        )
+    }
+
     private val credentialStore: CredentialStore by lazy {
-        CredentialStore.forContext(this, AndroidKeystoreCipher())
+        CredentialStore.forContext(this, keystoreCipher)
     }
 
     override val sessionController: SessionController by lazy { SessionController(credentialStore) }
@@ -93,6 +136,7 @@ class HorizonApp :
 
     override fun onCreate() {
         super.onCreate()
+        offlineQueue.start(connectionMonitor.recoveries)
         observeConnection()
         applicationScope.launch { sessionController.restore() }
         if (BuildConfig.SEAM_ENABLED) {
@@ -169,13 +213,14 @@ class HorizonApp :
      * Unknown or invalid host yields [ProbeOutcome.Unreachable].
      */
     suspend fun pingPairedGateway(): ProbeOutcome {
-        val host = sessionController.knownHostOrNull() ?: return ProbeOutcome.Unreachable(NO_HOST_DETAIL)
+        val baseUrl = pairedBaseUrl() ?: return ProbeOutcome.Unreachable(NO_HOST_DETAIL)
+        return withContext(Dispatchers.IO) { pairedGatewayClient.probePairedGateway(baseUrl) }
+    }
+
+    private fun pairedBaseUrl(): String? {
+        val host = sessionController.knownHostOrNull() ?: return null
         val target = sessionController.knownPort()?.let { "$host:$it" } ?: host
-        return when (val validated = HostValidator.validate(target)) {
-            is HostValidation.Valid ->
-                withContext(Dispatchers.IO) { pairedGatewayClient.probePairedGateway(validated.baseUrl) }
-            is HostValidation.Invalid -> ProbeOutcome.Unreachable(NO_HOST_DETAIL)
-        }
+        return (HostValidator.validate(target) as? HostValidation.Valid)?.baseUrl
     }
 
     private companion object {

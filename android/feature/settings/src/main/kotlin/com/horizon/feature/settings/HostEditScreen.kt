@@ -50,10 +50,11 @@ fun HostEditScreen(
         onSave = viewModel::save,
         onTestConnection = viewModel::testConnection,
         onDone = onDone,
+        meshSection = { MeshConsentSection() },
     )
 }
 
-@Suppress("FunctionNaming", "ktlint:standard:function-naming", "LongMethod")
+@Suppress("FunctionNaming", "ktlint:standard:function-naming", "LongMethod", "LongParameterList")
 @Composable
 fun HostEditContent(
     state: HostEditUiState,
@@ -61,6 +62,7 @@ fun HostEditContent(
     onSave: () -> Unit,
     onTestConnection: () -> Unit,
     onDone: () -> Unit,
+    meshSection: @Composable () -> Unit = {},
 ) {
     // PrimaryButton (:core:ui) has no enabled flag; disable via click gate, alpha and semantics.
     val actionInProgress = state.busy || state.testing
@@ -151,6 +153,7 @@ fun HostEditContent(
                             .semantics { contentDescription = DESC_DONE },
                 )
                 HostEditFeedback(state)
+                meshSection()
             }
         }
     }

@@ -19,3 +19,17 @@ The token is never logged or echoed in responses.
 Authenticated probe: `curl -sk -H "Authorization: Bearer $HORIZON_GATEWAY_BEARER" https://127.0.0.1:8643/v1/health`
 
 Tests: `.venv/bin/python -m pytest gateway/unit_tests -q`
+
+## Remote mesh access (default OFF)
+
+The gateway defaults to IPv4 loopback. Set `HORIZON_GATEWAY_BIND_HOST` to a
+specific loopback or private LAN address (including IPv6 unique-local addresses)
+to select an interface. With the owner's recorded consent and deliberate mesh
+configuration, set `HORIZON_MESH_ENABLED=1` and select the private mesh address.
+IPv4 CGNAT addresses require this opt-in. Upon opt-out, select the LAN or loopback
+address again and restart the gateway.
+
+The Android setting records consent on the owner's device. The owner configures
+the Mac separately. Mesh traffic stays between the owner's devices, with zero
+public ports and no third-party edge termination. Unspecified, public, and
+malformed bind addresses fall back to IPv4 loopback.

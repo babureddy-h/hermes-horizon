@@ -1,4 +1,4 @@
-"""Localhost-only FastAPI gateway stub over HTTPS (127.0.0.1:8643): public /healthz, bearer-guarded /v1."""
+"""Private FastAPI gateway stub over HTTPS (defaults to 127.0.0.1:8643): public /healthz, bearer-guarded /v1."""
 
 from __future__ import annotations
 
@@ -10,9 +10,16 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from horizon_gateway.auth_policy import expected_token, extract_bearer, is_authorized
+from horizon_gateway.bind_policy import resolve_bind_host
 
 GATEWAY_DIR = Path(__file__).resolve().parent.parent
-HOST = "127.0.0.1"
+# Mesh access defaults OFF. Enabling requires the owner's recorded device consent
+# and deliberate network configuration by the owner. The gateway never binds a
+# public interface on its own.
+HOST = resolve_bind_host(
+    os.environ.get("HORIZON_MESH_ENABLED") == "1",
+    os.environ.get("HORIZON_GATEWAY_BIND_HOST"),
+)
 PORT = int(os.environ.get("HORIZON_GATEWAY_PORT", "8643"))
 CERT_PATH = os.environ.get("HORIZON_GATEWAY_CERT", "certs/dev-cert.pem")
 KEY_PATH = os.environ.get("HORIZON_GATEWAY_KEY", "certs/dev-key.pem")
