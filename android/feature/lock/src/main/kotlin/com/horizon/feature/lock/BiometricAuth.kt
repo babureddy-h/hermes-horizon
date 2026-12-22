@@ -9,20 +9,42 @@ import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 
 /**
+ * Decides the negative-button label for the unlock prompt.
+ *
+ * Invariant (androidx.biometric 1.1.0): PromptInfo.Builder.build() throws
+ * IllegalArgumentException("Negative text must not be set if device credential
+ * authentication is allowed.") when negative text is set while DEVICE_CREDENTIAL
+ * is in the allowed-authenticator set. A negative-button label is therefore
+ * NEVER paired with a set that includes DEVICE_CREDENTIAL. No UX is lost: the
+ * platform credential prompt provides its own cancel/escape affordance.
+ */
+internal fun negativeButtonLabelFor(
+    allowedAuthenticators: Int,
+    candidateLabel: String?,
+): String? =
+    if (allowedAuthenticators and DEVICE_CREDENTIAL != 0) {
+        null
+    } else {
+        candidateLabel
+    }
+
+/**
  * Thin wrapper over androidx.biometric's [BiometricPrompt] wired to the
  * [AuthController] state machine.
  *
- * Batch B002 / Step 3.4:2 root-cause fix (S02-T4): the gate must ALWAYS reach
+ * Batch B002 / Step 3.2:2 root-cause fix (S02-T4): the gate must ALWAYS reach
  * the platform credential prompt when biometrics cannot carry authentication
  * (PIN-only devices, no enrollment, transient hardware/daemon states).
  * [BiometricManager.canAuthenticate] is advisory only — gating on it
  * dead-ended the gate with STATUS_UNAVAILABLE and never engaged
  * BiometricPrompt's credential path. That dead end is the app-side root cause
  * of the S02-T4 residual flakiness (~50% failure on PIN-prompt/unlock on
- * PIN-only devices). BiometricPrompt performs the DEVICE_CREDENTIAL fallback
- * itself when the allowed-authenticator set includes DEVICE_CREDENTIAL and a
- * negative-button label is supplied, so [prompt] now proceeds straight to
- * authenticate() and lets the platform pick the biometric or credential UI.
+ * PIN-only devices). With DEVICE_CREDENTIAL in the allowed-authenticator set
+ * the platform performs the credential fallback itself, so [prompt] proceeds
+ * straight to authenticate() and lets the platform pick the biometric or
+ * credential UI. androidx.biometric 1.1.0 FORBIDS pairing a negative-button
+ * label with DEVICE_CREDENTIAL (see [negativeButtonLabelFor], defect D-001,
+ * Batch B002 / Step 3.2:2), so no negative-button label is set in that case.
  * The frozen S02-T1 encoding documents exactly this behaviour: with no
  * fingerprint enrolled the platform shows the DEVICE_CREDENTIAL fallback of
  * the same BiometricPrompt.
@@ -66,16 +88,17 @@ class BiometricAuth(
                 }
             }
         val biometricPrompt = BiometricPrompt(activity, executor, callback)
-        val promptInfo =
+        val allowed = allowedAuthenticators()
+        val builder =
             BiometricPrompt.PromptInfo.Builder()
                 .setTitle(PROMPT_TITLE)
                 .setSubtitle(PROMPT_SUBTITLE)
-                // Required whenever DEVICE_CREDENTIAL is in the allowed set: supplies the
-                // negative-button path AND enables the platform's automatic credential
-                // fallback UI (the S02-T4 device-credential prompt on PIN-only devices).
-                .setNegativeButtonText(CREDENTIAL_BUTTON_LABEL)
-                .setAllowedAuthenticators(allowedAuthenticators())
-                .build()
+                .setAllowedAuthenticators(allowed)
+        // androidx.biometric 1.1.0 throws IllegalArgumentException if negative text is set
+        // while DEVICE_CREDENTIAL is allowed (D-001, Step 3.2:2 / Batch B002); the label is
+        // applied only when negativeButtonLabelFor() permits it.
+        negativeButtonLabelFor(allowed, CREDENTIAL_BUTTON_LABEL)?.let { builder.setNegativeButtonText(it) }
+        val promptInfo = builder.build()
         activePrompt = biometricPrompt
         biometricPrompt.authenticate(promptInfo)
     }
