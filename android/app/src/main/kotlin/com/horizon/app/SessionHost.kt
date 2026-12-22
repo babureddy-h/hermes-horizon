@@ -38,7 +38,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
-/** Routes the session and keeps gateway status above every paired screen (S06 #14, R-004). */
+/**
+ * Routes the session and keeps gateway status above every paired screen
+ * (S06 #14, R-004). UNPAIRED and LOCKED_OUT destinations are wrapped in
+ * [UnlockedDestination] so the frozen `horizon_unlocked` marker rides at the
+ * root of ANY unlocked destination regardless of pairing state (D-002).
+ */
 @Suppress("FunctionNaming", "ktlint:standard:function-naming")
 @Composable
 fun SessionHost(
@@ -48,7 +53,7 @@ fun SessionHost(
     val state by controller.state.collectAsStateWithLifecycle()
     when (state) {
         SessionState.UNKNOWN -> StatusPlaceholder(text = PREPARING_TEXT, tag = DESC_PREPARING)
-        SessionState.UNPAIRED -> SetupScreen()
+        SessionState.UNPAIRED -> UnlockedDestination { SetupScreen() }
         SessionState.PAIRED -> {
             val status by connectionStatus.collectAsStateWithLifecycle()
             Column(
@@ -61,7 +66,7 @@ fun SessionHost(
                 PairedHome(controller)
             }
         }
-        SessionState.LOCKED_OUT -> ReEntryScreen()
+        SessionState.LOCKED_OUT -> UnlockedDestination { ReEntryScreen() }
     }
 }
 
@@ -93,6 +98,28 @@ private fun StatusPlaceholder(
             style = ThemeRegistry.typography.bodyLarge,
             color = ThemeRegistry.palette.inkMuted,
         )
+    }
+}
+
+/**
+ * D-002 contract host: SessionHost is only composed by LockGate under
+ * AuthState.UNLOCKED, so everything rendered inside this wrapper sits behind
+ * the ACTUAL unlock — the marker can never surface on a locked screen.
+ * Wrapping the unpaired and re-entry destinations puts `horizon_unlocked` at
+ * the root of the unlocked destination regardless of session/pairing state
+ * (frozen S02 seam marker). The paired home keeps its own single marker on
+ * PairedHomeBody, so no branch ever emits the marker twice.
+ */
+@Suppress("FunctionNaming", "ktlint:standard:function-naming")
+@Composable
+private fun UnlockedDestination(content: @Composable () -> Unit) {
+    Box(
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .semantics { contentDescription = DESC_UNLOCKED },
+    ) {
+        content()
     }
 }
 

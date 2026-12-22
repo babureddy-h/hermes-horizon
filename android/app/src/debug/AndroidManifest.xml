@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Debug-variant-only declaration for Compose widget unit tests (D-002 marker
+  contract, SessionHostUnlockMarkerTest). Robolectric resolves ActivityScenario
+  launches against the merged manifest (robolectric#4736); createComposeRule()
+  hosts content in androidx.activity.ComponentActivity, which must therefore be
+  declared. Debug build type only: release/internal APKs are untouched, and the
+  entry carries no intent filters, so production never resolves or launches it.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application>
+        <activity
+            android:name="androidx.activity.ComponentActivity"
+            android:exported="false" />
+    </application>
+
+</manifest>
