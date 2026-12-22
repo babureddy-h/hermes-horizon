@@ -20,7 +20,7 @@ enum class SessionState {
 }
 
 /**
- * Single source of truth for the pairing session (Step 3.1:2 / Batch B002, R-001..R-003).
+ * Single source of truth for the pairing session (Step 3.2:2 / Batch B002, R-001..R-003).
  *
  * Holds the in-memory bearer credential for the live session and mirrors it into
  * [state] so the UI can route: UNKNOWN -> preparing, UNPAIRED -> setup,
