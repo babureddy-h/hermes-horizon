@@ -5,6 +5,7 @@ package com.horizon.feature.lock
  * A locked, secure startup keyguard can grant convergence once within a bounded window when
  * the app is still locked and the keyguard has unlocked. Prompt rendering leaves eligibility
  * intact. The first prompt callback ends eligibility for this arming.
+ * The last suppression reason supports bounded re-evaluation after a stale keyguard read (r5c).
  *
  * @param eventLog Observability sink for sanitised lifecycle event lines. It never receives
  * credential material and defaults to a no-op so JVM unit tests are unaffected.
@@ -21,6 +22,10 @@ internal class DeviceCredentialConvergence(
     private var armedAtMillis = 0L
     private var promptInteracted = false
     private var windowCloseLogged = false
+
+    /** Reason the last evaluation was refused, or NONE if it succeeded or never ran. */
+    var lastSuppression: ConvergenceSuppression = ConvergenceSuppression.NONE
+        private set
 
     /** Records the cold-start keyguard state. */
     fun armIfCredentialKeyguardAtStartup(
@@ -74,12 +79,13 @@ internal class DeviceCredentialConvergence(
 
     /** Checks whether the current device unlock can satisfy app auth. */
     fun shouldConverge(appStillLocked: Boolean): Boolean {
+        lastSuppression = ConvergenceSuppression.NONE
         return when {
-            !armed -> suppressConverge("not_armed")
-            promptInteracted -> suppressConverge("prompt_interacted")
-            !isWindowOpen() -> suppressConverge("window_closed")
-            !appStillLocked -> suppressConverge("app_not_locked")
-            isKeyguardLocked() -> suppressConverge("keyguard_still_locked")
+            !armed -> suppressConverge(ConvergenceSuppression.NOT_ARMED)
+            promptInteracted -> suppressConverge(ConvergenceSuppression.PROMPT_INTERACTED)
+            !isWindowOpen() -> suppressConverge(ConvergenceSuppression.WINDOW_CLOSED)
+            !appStillLocked -> suppressConverge(ConvergenceSuppression.APP_NOT_LOCKED)
+            isKeyguardLocked() -> suppressConverge(ConvergenceSuppression.KEYGUARD_STILL_LOCKED)
             else -> true
         }
     }
@@ -94,7 +100,9 @@ internal class DeviceCredentialConvergence(
         return open
     }
 
-    private fun suppressConverge(reason: String): Boolean {
+    private fun suppressConverge(suppression: ConvergenceSuppression): Boolean {
+        lastSuppression = suppression
+        val reason = suppression.name.lowercase()
         eventLog("event=converge_suppressed reason=$reason armed=$armed prompt_interacted=$promptInteracted")
         return false
     }
@@ -132,4 +140,14 @@ internal class DeviceCredentialConvergence(
         // remains the primary, inherently fresh trigger.
         const val CONVERGENCE_WINDOW_MILLIS = 30_000L
     }
+}
+
+/** Structured reasons a convergence evaluation was refused (D-001 r5c). */
+internal enum class ConvergenceSuppression {
+    NONE,
+    NOT_ARMED,
+    PROMPT_INTERACTED,
+    WINDOW_CLOSED,
+    APP_NOT_LOCKED,
+    KEYGUARD_STILL_LOCKED,
 }

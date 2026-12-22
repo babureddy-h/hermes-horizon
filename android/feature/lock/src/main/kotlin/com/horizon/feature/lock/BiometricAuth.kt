@@ -64,6 +64,7 @@ internal fun negativeButtonLabelFor(
  * wrapper after keyguard dismissal. Convergence can happen before the prompt renders or
  * receives a callback. The first callback hands ownership to the prompt. The 30-second
  * eligibility window and single grant are shared across wrappers in the cold-start process.
+ * D-001 r5c bounds delayed convergence rechecks after stale keyguard reads.
  */
 @Suppress("TooManyFunctions")
 class BiometricAuth(
@@ -74,6 +75,8 @@ class BiometricAuth(
     private val retryHandler = Handler(Looper.getMainLooper())
     private var pendingRetry: Runnable? = null
     private var transientRetriesUsed = 0
+    private var keyguardStaleRechecksUsed = 0
+    private var pendingKeyguardRecheck: Runnable? = null
     private val convergence: DeviceCredentialConvergence
     private var convergenceReceiverRegistered = false
     private val convergenceReceiver =
@@ -82,6 +85,7 @@ class BiometricAuth(
                 context: Context,
                 intent: Intent,
             ) {
+                Log.d(LOG_TAG, "event=receiver_received action=${intent.action}")
                 tryConvergeFromDeviceUnlock("user_present_broadcast")
             }
         }
@@ -89,8 +93,9 @@ class BiometricAuth(
     init {
         convergence = processConvergence(activity.applicationContext)
         if (convergence.isArmed) {
+            // Application registration avoids activity-scoped delivery state. Convergence and cancel unregister it.
             ContextCompat.registerReceiver(
-                activity,
+                activity.applicationContext,
                 convergenceReceiver,
                 IntentFilter(Intent.ACTION_USER_PRESENT),
                 ContextCompat.RECEIVER_NOT_EXPORTED,
@@ -173,6 +178,7 @@ class BiometricAuth(
     private fun clearPendingRetry() {
         pendingRetry?.let { retryHandler.removeCallbacks(it) }
         pendingRetry = null
+        clearPendingKeyguardRecheck()
     }
 
     private fun scheduleTransientRetry() {
@@ -215,8 +221,7 @@ class BiometricAuth(
             return
         }
         if (controller.state.value == AuthState.LOCKED && activityIsResumed()) {
-            pendingRetry = null
-            retryHandler.removeCallbacks(runnable)
+            clearPendingRetry()
             if (!tryConvergeFromDeviceUnlock("resume_flush")) attemptPrompt()
             Log.d(LOG_TAG, "event=resume_retry_flush fired=true")
         } else {
@@ -226,9 +231,46 @@ class BiometricAuth(
 
     private fun tryConvergeFromDeviceUnlock(trigger: String): Boolean {
         Log.d(LOG_TAG, "event=converge_attempt trigger=$trigger armed=${convergence.isArmed}")
-        if (!convergence.isArmed || !convergence.consume(controller.state.value == AuthState.LOCKED)) return false
+        if (!convergence.isArmed || !convergence.consume(controller.state.value == AuthState.LOCKED)) {
+            if (convergence.isArmed) scheduleKeyguardStaleRecheck() else clearPendingKeyguardRecheck()
+            return false
+        }
         convergeFromDeviceCredential(trigger)
         return true
+    }
+
+    /** Schedules a bounded recheck after a stale keyguard read. Each recheck runs the full convergence gate. */
+    private fun scheduleKeyguardStaleRecheck() {
+        if (pendingKeyguardRecheck != null ||
+            convergence.lastSuppression != ConvergenceSuppression.KEYGUARD_STILL_LOCKED
+        ) {
+            return
+        }
+        val intervalMs = KeyguardStaleRecheckPolicy.recheckIntervalMs(keyguardStaleRechecksUsed)
+        if (intervalMs == null) {
+            Log.d(LOG_TAG, "event=convergence_recheck_exhausted used=$keyguardStaleRechecksUsed")
+            return
+        }
+        keyguardStaleRechecksUsed += 1
+        val attempt = keyguardStaleRechecksUsed
+        Log.d(LOG_TAG, "event=convergence_recheck_scheduled attempt=$attempt delay_millis=$intervalMs")
+        val runnable =
+            Runnable {
+                pendingKeyguardRecheck = null
+                if (controller.state.value != AuthState.LOCKED) {
+                    Log.d(LOG_TAG, "event=convergence_recheck_dropped reason=host_not_locked")
+                    return@Runnable
+                }
+                tryConvergeFromDeviceUnlock("keyguard_stale_recheck#$attempt")
+            }
+        pendingKeyguardRecheck = runnable
+        retryHandler.postDelayed(runnable, intervalMs)
+    }
+
+    private fun clearPendingKeyguardRecheck() {
+        pendingKeyguardRecheck?.let { retryHandler.removeCallbacks(it) }
+        pendingKeyguardRecheck = null
+        keyguardStaleRechecksUsed = 0
     }
 
     private fun convergeFromDeviceCredential(trigger: String) {
@@ -244,9 +286,10 @@ class BiometricAuth(
         if (!convergenceReceiverRegistered) return
         convergenceReceiverRegistered = false
         try {
-            activity.unregisterReceiver(convergenceReceiver)
-        } catch (_: IllegalArgumentException) {
-            // The receiver is already unregistered.
+            activity.applicationContext.unregisterReceiver(convergenceReceiver)
+            Log.d(LOG_TAG, "event=receiver_unregister result=ok")
+        } catch (error: IllegalArgumentException) {
+            Log.d(LOG_TAG, "event=receiver_unregister result=error error_class=${error.javaClass.simpleName}")
         }
     }
 
