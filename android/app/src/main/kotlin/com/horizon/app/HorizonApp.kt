@@ -1,12 +1,14 @@
 package com.horizon.app
 
 import android.app.Application
+import android.app.KeyguardManager
 import android.content.Context
 import android.content.IntentFilter
 import android.os.Build
 import com.horizon.app.seam.SeamReceiver
 import com.horizon.feature.lock.AuthController
 import com.horizon.feature.lock.AuthControllerOwner
+import com.horizon.feature.lock.ColdStartKeyguardSnapshot
 
 class HorizonApp :
     Application(),
@@ -15,6 +17,11 @@ class HorizonApp :
 
     override fun onCreate() {
         super.onCreate()
+        runCatching {
+            getSystemService(KeyguardManager::class.java)?.let { keyguard ->
+                ColdStartKeyguardSnapshot.record(locked = keyguard.isKeyguardLocked, secure = keyguard.isKeyguardSecure)
+            }
+        }
         if (BuildConfig.SEAM_ENABLED) {
             val filter = IntentFilter(SeamReceiver.ACTION_AUTH)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {

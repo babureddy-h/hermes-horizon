@@ -8,6 +8,8 @@ import android.content.IntentFilter
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.Process
+import android.os.SystemClock
 import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG
 import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_WEAK
 import androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
@@ -56,6 +58,11 @@ internal fun negativeButtonLabelFor(
  * The frozen S02-T1 encoding documents exactly this behaviour: with no
  * fingerprint enrolled the platform shows the DEVICE_CREDENTIAL fallback of
  * the same BiometricPrompt.
+ *
+ * D-001 r4 arms from the process-start keyguard snapshot even when Compose constructs this
+ * wrapper after keyguard dismissal. Convergence can happen before the prompt renders or
+ * receives a callback. The first callback hands ownership to the prompt. The 30-second
+ * eligibility window and single grant are shared across wrappers in the cold-start process.
  */
 @Suppress("TooManyFunctions")
 class BiometricAuth(
@@ -79,12 +86,7 @@ class BiometricAuth(
         }
 
     init {
-        val keyguard = ContextCompat.getSystemService(activity, KeyguardManager::class.java)
-        convergence = DeviceCredentialConvergence { keyguard?.isKeyguardLocked != false }
-        convergence.armIfCredentialKeyguardAtStartup(
-            keyguardLocked = keyguard?.isKeyguardLocked == true,
-            keyguardSecure = keyguard?.isKeyguardSecure == true,
-        )
+        convergence = processConvergence(activity.applicationContext)
         if (convergence.isArmed) {
             ContextCompat.registerReceiver(
                 activity,
@@ -239,6 +241,34 @@ class BiometricAuth(
         private const val PROMPT_TITLE = "Unlock Horizon"
         private const val PROMPT_SUBTITLE = "Confirm to continue"
         private const val CREDENTIAL_BUTTON_LABEL = "Use device credential"
+
+        // LockGate and the Android callbacks use the tracker on the main thread.
+        private var startupConvergence: DeviceCredentialConvergence? = null
+
+        private fun processConvergence(context: Context): DeviceCredentialConvergence {
+            startupConvergence?.let { return it }
+            val keyguard = ContextCompat.getSystemService(context, KeyguardManager::class.java)
+            val convergence =
+                DeviceCredentialConvergence(
+                    isKeyguardLocked = { keyguard?.isKeyguardLocked != false },
+                    nowMillis = SystemClock::elapsedRealtime,
+                )
+            val snapshot = ColdStartKeyguardSnapshot
+            if (snapshot.hasRecord) {
+                convergence.armIfCredentialKeyguardAtStartup(
+                    keyguardLocked = snapshot.lockedAtProcessStart == true,
+                    keyguardSecure = snapshot.secureAtProcessStart == true,
+                    startupMillis = Process.getStartElapsedRealtime(),
+                )
+            } else {
+                convergence.armIfCredentialKeyguardAtStartup(
+                    keyguardLocked = keyguard?.isKeyguardLocked == true,
+                    keyguardSecure = keyguard?.isKeyguardSecure == true,
+                )
+            }
+            startupConvergence = convergence
+            return convergence
+        }
 
         fun findFragmentActivity(context: android.content.Context): FragmentActivity? {
             var candidate = context
