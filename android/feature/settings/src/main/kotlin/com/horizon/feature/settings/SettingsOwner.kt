@@ -1,5 +1,6 @@
 package com.horizon.feature.settings
 
+import com.horizon.core.network.ConnectionTestResult
 import com.horizon.core.session.CredentialVault
 import com.horizon.core.session.SessionControllerOwner
 
@@ -10,4 +11,7 @@ import com.horizon.core.session.SessionControllerOwner
 interface SettingsOwner : SessionControllerOwner {
     /** The same vault backing the session controller; used for post-write read-back. */
     val vault: CredentialVault
+
+    /** Runs one classified probe of the stored gateway (S07 #15, R-005). */
+    suspend fun runConnectionTest(): ConnectionTestResult
 }

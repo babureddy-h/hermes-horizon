@@ -22,6 +22,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
@@ -30,6 +31,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.horizon.core.network.ConnectionTestResult
 import com.horizon.ui.CardSurface
 import com.horizon.ui.PrimaryButton
 import com.horizon.ui.TextFieldStyle
@@ -46,6 +48,7 @@ fun HostEditScreen(
         state = state,
         onHostChange = viewModel::onHostChange,
         onSave = viewModel::save,
+        onTestConnection = viewModel::testConnection,
         onDone = onDone,
     )
 }
@@ -56,10 +59,13 @@ fun HostEditContent(
     state: HostEditUiState,
     onHostChange: (String) -> Unit,
     onSave: () -> Unit,
+    onTestConnection: () -> Unit,
     onDone: () -> Unit,
 ) {
     // PrimaryButton (:core:ui) has no enabled flag; disable via click gate, alpha and semantics.
-    val saveEnabled = state.canSave && !state.busy
+    val actionInProgress = state.busy || state.testing
+    val saveEnabled = state.canSave && !actionInProgress
+    val testEnabled = state.canTest && !actionInProgress
     Box(
         modifier =
             Modifier
@@ -124,6 +130,19 @@ fun HostEditContent(
                 )
                 Spacer(modifier = Modifier.height(ThemeRegistry.spacing.sm.dp))
                 PrimaryButton(
+                    label = TEST_LABEL,
+                    onClick = { if (testEnabled) onTestConnection() },
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .alpha(if (testEnabled) 1f else DISABLED_ALPHA)
+                            .semantics {
+                                contentDescription = DESC_TEST
+                                if (!testEnabled) disabled()
+                            },
+                )
+                Spacer(modifier = Modifier.height(ThemeRegistry.spacing.sm.dp))
+                PrimaryButton(
                     label = DONE_LABEL,
                     onClick = onDone,
                     modifier =
@@ -131,20 +150,64 @@ fun HostEditContent(
                             .fillMaxWidth()
                             .semantics { contentDescription = DESC_DONE },
                 )
-                state.statusText?.let { status ->
-                    Spacer(modifier = Modifier.height(ThemeRegistry.spacing.md.dp))
-                    Text(
-                        text = status,
-                        style = ThemeRegistry.typography.bodyMedium,
-                        color =
-                            if (state.statusIsError) {
-                                ThemeRegistry.palette.danger
-                            } else {
-                                ThemeRegistry.palette.inkMuted
-                            },
-                    )
-                }
+                HostEditFeedback(state)
             }
+        }
+    }
+}
+
+@Suppress("FunctionNaming", "ktlint:standard:function-naming")
+@Composable
+private fun HostEditFeedback(state: HostEditUiState) {
+    val palette = ThemeRegistry.palette
+    state.statusText?.let { status ->
+        Spacer(modifier = Modifier.height(ThemeRegistry.spacing.md.dp))
+        Text(
+            text = status,
+            style = ThemeRegistry.typography.bodyMedium,
+            color = if (state.statusIsError) palette.danger else palette.inkMuted,
+        )
+    }
+    if (state.testing) {
+        Spacer(modifier = Modifier.height(ThemeRegistry.spacing.md.dp))
+        Text(
+            text = TESTING_TEXT,
+            color = palette.inkMuted,
+            style = ThemeRegistry.typography.bodyMedium,
+        )
+    }
+    state.testResult?.let { result ->
+        Spacer(modifier = Modifier.height(ThemeRegistry.spacing.md.dp))
+        ConnectionTestPanel(result)
+    }
+}
+
+@Suppress("FunctionNaming", "ktlint:standard:function-naming")
+@Composable
+private fun ConnectionTestPanel(result: ConnectionTestResult) {
+    val report = result.report
+    val palette = ThemeRegistry.palette
+    Column(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .clip(ThemeRegistry.fieldShape)
+                .background(if (report == null) palette.successContainer else palette.dangerContainer)
+                .padding(ThemeRegistry.spacing.md.dp)
+                .semantics { contentDescription = DESC_TEST_RESULT },
+        verticalArrangement = Arrangement.spacedBy(ThemeRegistry.spacing.xs.dp),
+    ) {
+        Text(
+            text = report?.message ?: HEALTHY_TEXT,
+            style = ThemeRegistry.typography.bodyMedium,
+            color = if (report == null) palette.ink else palette.danger,
+        )
+        report?.steps?.forEach { step ->
+            Text(
+                text = STEP_PREFIX + step,
+                style = ThemeRegistry.typography.bodyMedium,
+                color = palette.ink,
+            )
         }
     }
 }
@@ -155,6 +218,12 @@ private const val INTRO =
 private const val HOST_LABEL = "Mac address"
 private const val HOST_PLACEHOLDER = "192.168.1.10:${HostEditViewModel.PORT_HINT}"
 private const val SAVE_LABEL = "Save address"
+private const val TEST_LABEL = "Test connection"
+private const val TESTING_TEXT = "Testing the saved address…"
+private const val HEALTHY_TEXT = "Connection is healthy."
+private const val STEP_PREFIX = "• "
+private const val DESC_TEST = "horizon_connection_test_button"
+private const val DESC_TEST_RESULT = "horizon_connection_test_result"
 private const val DONE_LABEL = "Done"
 private const val DESC_SCREEN = "horizon_settings_screen"
 private const val DESC_HOST = "horizon_settings_host_field"

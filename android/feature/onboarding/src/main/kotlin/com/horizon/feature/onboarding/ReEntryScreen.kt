@@ -13,7 +13,8 @@ import com.horizon.ui.PrimaryButton
 
 /**
  * Lockout screen shown after the gateway answered HTTP 401 (S05 #13): host pre-filled,
- * token empty. "Re-enter credentials" saves and returns to PAIRED; "Clear credentials"
+ * token empty. Explains the refusal even when a Settings test triggers lockout (S07 #15).
+ * "Re-enter credentials" saves and returns to PAIRED; "Clear credentials"
  * forgets everything and routes back to first-run setup.
  */
 @Suppress("FunctionNaming", "ktlint:standard:function-naming")
@@ -48,7 +49,7 @@ fun ReEntryScreen(viewModel: ReEntryViewModel = viewModel(factory = ReEntryViewM
 }
 
 internal const val LOCKOUT_BANNER =
-    "Your Mac rejected the saved credentials. Re-enter them to reconnect, or clear them to start over."
+    "Your access token was declined. Re-enter it to reconnect, or clear your credentials to start over."
 private const val REENTER_LABEL = "Re-enter credentials"
 private const val CLEAR_LABEL = "Clear credentials"
 private const val DESC_REENTRY_SCREEN = "horizon_reentry_screen"

@@ -4,7 +4,6 @@ import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.fragment.app.FragmentActivity
-import com.horizon.core.session.SessionControllerOwner
 import com.horizon.feature.lock.AuthController
 import com.horizon.feature.lock.AuthControllerOwner
 import com.horizon.feature.lock.AuthState
@@ -26,7 +25,8 @@ class MainActivity : FragmentActivity() {
             HorizonTheme {
                 LockGate(
                     unlockedContent = {
-                        SessionHost((application as SessionControllerOwner).sessionController)
+                        val app = application as HorizonApp
+                        SessionHost(app.sessionController, app.connectionMonitor.status)
                     },
                 )
             }

@@ -4,16 +4,25 @@ import android.app.Application
 import android.content.Context
 import android.content.IntentFilter
 import android.os.Build
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.ProcessLifecycleOwner
 import com.horizon.app.seam.SeamReceiver
 import com.horizon.core.network.AuthorizingTransport
+import com.horizon.core.network.ConnectionFailureClassifier
+import com.horizon.core.network.ConnectionMonitor
+import com.horizon.core.network.ConnectionTestResult
 import com.horizon.core.network.GatewayClient
 import com.horizon.core.network.HostValidation
 import com.horizon.core.network.HostValidator
 import com.horizon.core.network.JdkGatewayTransport
 import com.horizon.core.network.ProbeOutcome
+import com.horizon.core.network.ProbeSample
 import com.horizon.core.session.CredentialVault
+import com.horizon.core.session.PendingItemRegistry
 import com.horizon.core.session.SessionController
 import com.horizon.core.session.SessionControllerOwner
+import com.horizon.core.session.SessionState
 import com.horizon.core.storage.AndroidKeystoreCipher
 import com.horizon.core.storage.CredentialStore
 import com.horizon.feature.lock.AuthController
@@ -21,10 +30,14 @@ import com.horizon.feature.lock.AuthControllerOwner
 import com.horizon.feature.onboarding.SetupOwner
 import com.horizon.feature.settings.SettingsOwner
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.util.concurrent.TimeUnit
 
 class HorizonApp :
     Application(),
@@ -35,6 +48,16 @@ class HorizonApp :
     override val authController: AuthController = AuthController()
 
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val pairedProbeLock = Mutex()
+    private var foreground = false
+
+    /** Active interactive items for F02 to render on recovery (S08 #16, R-006). */
+    val pendingItems = PendingItemRegistry()
+
+    /** Live gateway status and silent reconnect for the paired shell (S06 #14 and S08 #16). */
+    val connectionMonitor: ConnectionMonitor by lazy {
+        ConnectionMonitor(probe = ::samplePairedGateway, scope = applicationScope)
+    }
 
     /**
      * Raw client used ONLY by [verifyConnection]: it probes candidate credentials that are
@@ -70,6 +93,7 @@ class HorizonApp :
 
     override fun onCreate() {
         super.onCreate()
+        observeConnection()
         applicationScope.launch { sessionController.restore() }
         if (BuildConfig.SEAM_ENABLED) {
             val filter = IntentFilter(SeamReceiver.ACTION_AUTH)
@@ -81,6 +105,52 @@ class HorizonApp :
             }
         }
     }
+
+    /** Recovery snapshots active items here. F02 will render the resurfaced items. */
+    private fun observeConnection() {
+        applicationScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            connectionMonitor.recoveries.collect { pendingItems.resurface() }
+        }
+        ProcessLifecycleOwner.get().lifecycle.addObserver(
+            object : DefaultLifecycleObserver {
+                override fun onStart(owner: LifecycleOwner) {
+                    foreground = true
+                    updateMonitor()
+                }
+
+                override fun onStop(owner: LifecycleOwner) {
+                    foreground = false
+                    updateMonitor()
+                }
+            },
+        )
+        applicationScope.launch {
+            sessionController.state.collect {
+                withContext(Dispatchers.Main.immediate) { updateMonitor() }
+            }
+        }
+    }
+
+    private fun updateMonitor() {
+        if (foreground && sessionController.state.value == SessionState.PAIRED) {
+            connectionMonitor.start()
+        } else {
+            connectionMonitor.stop()
+        }
+    }
+
+    /** Classifies one probe of the stored gateway for Settings (S07 #15, R-005). */
+    override suspend fun runConnectionTest(): ConnectionTestResult {
+        val sample = samplePairedGateway()
+        return ConnectionTestResult(ConnectionFailureClassifier.classify(sample.outcome, sample.latencyMillis))
+    }
+
+    private suspend fun samplePairedGateway(): ProbeSample =
+        pairedProbeLock.withLock {
+            val startNanos = System.nanoTime()
+            val outcome = pingPairedGateway()
+            ProbeSample(outcome, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos))
+        }
 
     /** Advisory probe of `/v1/health`; the outcome never gates saving. */
     override suspend fun verifyConnection(

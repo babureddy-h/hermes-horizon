@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.CreationExtras
+import com.horizon.core.network.ConnectionTestResult
 import com.horizon.core.network.HostValidation
 import com.horizon.core.network.HostValidator
 import kotlinx.coroutines.CoroutineDispatcher
@@ -16,6 +17,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/** Address editing and connection test state (S07 #15, R-005). */
 data class HostEditUiState(
     val host: String = "",
     val hostError: String? = null,
@@ -24,18 +26,23 @@ data class HostEditUiState(
     val statusText: String? = null,
     val statusIsError: Boolean = false,
     val savedJustNow: Boolean = false,
+    val canTest: Boolean = false,
+    val testing: Boolean = false,
+    val testResult: ConnectionTestResult? = null,
 ) {
-    // Compact on purpose; no credential material lives in this state.
-    override fun toString(): String = "HostEditUiState(host=$host, busy=$busy, canSave=$canSave)"
+    // Compact on purpose. The user-entered address is excluded.
+    override fun toString(): String = "HostEditUiState(busy=$busy, canSave=$canSave, testing=$testing)"
 }
 
+/** Saves the edited address and tests the stored gateway (S07 #15, R-005). */
 class HostEditViewModel(
     private val owner: SettingsOwner,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
     private val coordinator = HostSaveCoordinator(owner.sessionController, owner.vault)
+    private val storedHost = owner.sessionController.knownHostOrNull()
     private val mutableState =
-        MutableStateFlow(HostEditUiState(host = owner.sessionController.knownHostOrNull().orEmpty()))
+        MutableStateFlow(HostEditUiState(host = storedHost.orEmpty(), canTest = storedHost != null))
     val state: StateFlow<HostEditUiState> = mutableState.asStateFlow()
 
     init {
@@ -43,18 +50,32 @@ class HostEditViewModel(
     }
 
     fun onHostChange(value: String) {
-        mutableState.update { it.copy(host = value, statusText = null, savedJustNow = false).withValidation() }
+        mutableState.update {
+            it.copy(host = value, statusText = null, savedJustNow = false, testResult = null).withValidation()
+        }
     }
 
     fun save() {
         val current = mutableState.value
-        if (current.busy || !current.canSave) return
+        if (current.busy || current.testing || !current.canSave) return
         val valid = HostValidator.validate(current.host) as? HostValidation.Valid ?: return
-        mutableState.update { it.copy(busy = true, statusText = null, savedJustNow = false) }
+        mutableState.update { it.copy(busy = true, statusText = null, savedJustNow = false, testResult = null) }
         viewModelScope.launch {
             val result = withContext(ioDispatcher) { coordinator.saveHost(valid.host, valid.port) }
             val known = owner.sessionController.knownHostOrNull().orEmpty()
             mutableState.update { apply(it, result, known) }
+        }
+    }
+
+    fun testConnection() {
+        val current = mutableState.value
+        if (current.busy || current.testing || owner.sessionController.knownHostOrNull() == null) return
+        mutableState.update {
+            it.copy(testing = true, statusText = null, statusIsError = false, testResult = null)
+        }
+        viewModelScope.launch {
+            val result = withContext(ioDispatcher) { owner.runConnectionTest() }
+            mutableState.update { it.copy(testing = false, testResult = result) }
         }
     }
 

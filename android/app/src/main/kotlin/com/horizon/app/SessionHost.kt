@@ -23,29 +23,55 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.horizon.core.network.ConnectionStatus
 import com.horizon.core.session.SessionController
 import com.horizon.core.session.SessionState
 import com.horizon.feature.onboarding.ReEntryScreen
 import com.horizon.feature.onboarding.SetupScreen
 import com.horizon.feature.settings.HostEditScreen
 import com.horizon.ui.CardSurface
+import com.horizon.ui.ConnectionLightState
+import com.horizon.ui.ConnectionStatusLight
 import com.horizon.ui.PrimaryButton
 import com.horizon.ui.ThemeRegistry
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
-/** Routes on [SessionController.state]: preparing, first-run setup, paired home or lockout. */
+/** Routes the session and keeps gateway status above every paired screen (S06 #14, R-004). */
 @Suppress("FunctionNaming", "ktlint:standard:function-naming")
 @Composable
-fun SessionHost(controller: SessionController) {
+fun SessionHost(
+    controller: SessionController,
+    connectionStatus: StateFlow<ConnectionStatus>,
+) {
     val state by controller.state.collectAsStateWithLifecycle()
     when (state) {
         SessionState.UNKNOWN -> StatusPlaceholder(text = PREPARING_TEXT, tag = DESC_PREPARING)
         SessionState.UNPAIRED -> SetupScreen()
-        SessionState.PAIRED -> PairedHome(controller)
+        SessionState.PAIRED -> {
+            val status by connectionStatus.collectAsStateWithLifecycle()
+            Column(
+                modifier = Modifier.fillMaxSize().background(ThemeRegistry.colorScheme.background),
+            ) {
+                ConnectionStatusLight(
+                    state = status.toLightState(),
+                    modifier = Modifier.padding(ThemeRegistry.spacing.md.dp),
+                )
+                PairedHome(controller)
+            }
+        }
         SessionState.LOCKED_OUT -> ReEntryScreen()
     }
 }
+
+private fun ConnectionStatus.toLightState(): ConnectionLightState =
+    when (this) {
+        ConnectionStatus.CONNECTED -> ConnectionLightState.CONNECTED
+        ConnectionStatus.DEGRADED -> ConnectionLightState.UNSTABLE
+        ConnectionStatus.OFFLINE -> ConnectionLightState.OFFLINE
+        ConnectionStatus.UNKNOWN -> ConnectionLightState.CHECKING
+    }
 
 @Suppress("FunctionNaming", "ktlint:standard:function-naming")
 @Composable
@@ -145,7 +171,7 @@ private fun PairedHomeBody(
 }
 
 private const val PREPARING_TEXT = "Preparing…"
-private const val PAIRED_TITLE = "Connected"
+private const val PAIRED_TITLE = "Horizon"
 private const val EDIT_LABEL = "Edit Mac address"
 private const val REMOVE_LABEL = "Remove credentials"
 private const val DESC_UNLOCKED = "horizon_unlocked"
