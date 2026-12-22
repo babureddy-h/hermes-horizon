@@ -1,0 +1,13 @@
+package com.horizon.feature.settings
+
+import com.horizon.core.session.CredentialVault
+import com.horizon.core.session.SessionControllerOwner
+
+/**
+ * Application-scoped collaborators the settings flow needs, mirroring SetupOwner.
+ * The Application implements it; view models resolve it from the Application context.
+ */
+interface SettingsOwner : SessionControllerOwner {
+    /** The same vault backing the session controller; used for post-write read-back. */
+    val vault: CredentialVault
+}
