@@ -7,7 +7,7 @@ sealed interface ProbeOutcome {
     /** The gateway accepted the token (HTTP 2xx). */
     data object Connected : ProbeOutcome
 
-    /** The gateway rejected the token (HTTP 401/403): the app must lock out. */
+    /** The gateway rejected the token (HTTP 401 only): the app must lock out. */
     data object Unauthorized : ProbeOutcome
 
     /** The gateway answered with an unexpected status. */
@@ -15,6 +15,9 @@ sealed interface ProbeOutcome {
 
     /** The gateway could not be reached at all. */
     data class Unreachable(val detail: String) : ProbeOutcome
+
+    /** The session is locked out or unpaired: no request was sent. */
+    data object TrafficHalted : ProbeOutcome
 }
 
 /** Minimal HTTP abstraction so client logic is unit-testable without a network. */
@@ -32,41 +35,51 @@ fun interface HttpTransport {
 /**
  * Sends authenticated requests to the Mac-side gateway (S05 #13).
  *
- * Every request carries `Authorization: Bearer <credential>`. The token is passed
- * straight to the transport and is never stored in a string that could be
- * logged, exported or shown on screen.
+ * Every request carries `Authorization: Bearer <credential>`, built only by
+ * [AuthHeaders]. The token is passed straight to the transport and is never stored
+ * in a string that could be logged, exported or shown on screen.
  */
 class GatewayClient(private val transport: HttpTransport) {
+    /**
+     * Setup-time probe of CANDIDATE credentials that are not in the vault yet, so the
+     * token is passed explicitly. Steady-state calls must use [probePairedGateway].
+     */
     fun probeHealth(
         baseUrl: String,
         token: String,
+    ): ProbeOutcome = probe(baseUrl, mapOf(AuthHeaders.NAME to AuthHeaders.value(token)))
+
+    /**
+     * Steady-state authenticated probe. Sets no `Authorization` header itself: the
+     * [AuthorizingTransport] choke point stamps the vault-backed bearer. Returns
+     * [ProbeOutcome.TrafficHalted] when no bearer is available (no network I/O).
+     */
+    fun probePairedGateway(baseUrl: String): ProbeOutcome = probe(baseUrl, emptyMap())
+
+    private fun probe(
+        baseUrl: String,
+        headers: Map<String, String>,
     ): ProbeOutcome {
-        val url = baseUrl + HEALTH_PATH
-        val headers = mapOf(AUTHORIZATION_HEADER to bearerHeaderValue(token))
         val statusCode =
             try {
-                transport.get(url, headers)
+                transport.get(baseUrl + HEALTH_PATH, headers)
+            } catch (exception: GatewayLockedException) {
+                return ProbeOutcome.TrafficHalted
             } catch (exception: IOException) {
                 return ProbeOutcome.Unreachable(exception.message ?: NETWORK_ERROR_DETAIL)
             }
         return when {
             statusCode >= MIN_SUCCESSFUL_STATUS && statusCode <= MAX_SUCCESSFUL_STATUS ->
                 ProbeOutcome.Connected
-            statusCode == UNAUTHORIZED_STATUS || statusCode == FORBIDDEN_STATUS ->
-                ProbeOutcome.Unauthorized
+            statusCode == UNAUTHORIZED_STATUS -> ProbeOutcome.Unauthorized
             else -> ProbeOutcome.UnexpectedStatus(statusCode)
         }
     }
 
-    internal fun bearerHeaderValue(token: String): String = "$BEARER_PREFIX$token"
-
     private companion object {
         const val HEALTH_PATH = "/v1/health"
-        const val AUTHORIZATION_HEADER = "Authorization"
-        const val BEARER_PREFIX = "Bearer "
         const val NETWORK_ERROR_DETAIL = "Network error"
         const val UNAUTHORIZED_STATUS = 401
-        const val FORBIDDEN_STATUS = 403
         const val MIN_SUCCESSFUL_STATUS = 200
         const val MAX_SUCCESSFUL_STATUS = 299
     }

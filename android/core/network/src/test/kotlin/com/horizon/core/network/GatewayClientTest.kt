@@ -42,11 +42,13 @@ class GatewayClientTest {
     }
 
     @Test
-    fun rejectedStatusesMapToUnauthorized() {
+    fun onlyUnauthorizedStatusMapsToUnauthorized() {
         val unauthorized = GatewayClient(RecordingTransport(status = STATUS_UNAUTHORIZED))
         assertIs<ProbeOutcome.Unauthorized>(unauthorized.probeHealth("https://mac.local:8642", TOKEN_FIXTURE))
         val forbidden = GatewayClient(RecordingTransport(status = STATUS_FORBIDDEN))
-        assertIs<ProbeOutcome.Unauthorized>(forbidden.probeHealth("https://mac.local:8642", TOKEN_FIXTURE))
+        val outcome = forbidden.probeHealth("https://mac.local:8642", TOKEN_FIXTURE)
+        assertIs<ProbeOutcome.UnexpectedStatus>(outcome)
+        assertEquals(STATUS_FORBIDDEN, outcome.statusCode)
     }
 
     @Test
