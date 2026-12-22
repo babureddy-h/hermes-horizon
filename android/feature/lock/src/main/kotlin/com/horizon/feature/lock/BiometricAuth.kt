@@ -1,5 +1,10 @@
 package com.horizon.feature.lock
 
+import android.app.KeyguardManager
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -52,6 +57,7 @@ internal fun negativeButtonLabelFor(
  * fingerprint enrolled the platform shows the DEVICE_CREDENTIAL fallback of
  * the same BiometricPrompt.
  */
+@Suppress("TooManyFunctions")
 class BiometricAuth(
     private val activity: FragmentActivity,
     private val controller: AuthController,
@@ -60,12 +66,42 @@ class BiometricAuth(
     private val retryHandler = Handler(Looper.getMainLooper())
     private var pendingRetry: Runnable? = null
     private var transientRetriesUsed = 0
+    private val convergence: DeviceCredentialConvergence
+    private var convergenceReceiverRegistered = false
+    private val convergenceReceiver =
+        object : BroadcastReceiver() {
+            override fun onReceive(
+                context: Context,
+                intent: Intent,
+            ) {
+                tryConvergeFromDeviceUnlock()
+            }
+        }
+
+    init {
+        val keyguard = ContextCompat.getSystemService(activity, KeyguardManager::class.java)
+        convergence = DeviceCredentialConvergence { keyguard?.isKeyguardLocked != false }
+        convergence.armIfCredentialKeyguardAtStartup(
+            keyguardLocked = keyguard?.isKeyguardLocked == true,
+            keyguardSecure = keyguard?.isKeyguardSecure == true,
+        )
+        if (convergence.isArmed) {
+            ContextCompat.registerReceiver(
+                activity,
+                convergenceReceiver,
+                IntentFilter(Intent.ACTION_USER_PRESENT),
+                ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+            convergenceReceiverRegistered = true
+        }
+    }
 
     /** Starts a fresh prompt with the full automatic retry budget. */
     fun prompt() {
         clearPendingRetry()
         transientRetriesUsed = 0
-        attemptPrompt()
+        convergence.notePromptSessionStarted()
+        if (!tryConvergeFromDeviceUnlock()) attemptPrompt()
     }
 
     private fun attemptPrompt() {
@@ -77,11 +113,13 @@ class BiometricAuth(
                  * device-credential fallback (D-001 round 2, guarantee #3).
                  */
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    convergence.notePromptAnswered()
                     activePrompt = null
                     controller.unlock()
                 }
 
                 override fun onAuthenticationFailed() {
+                    convergence.notePromptAnswered()
                     activePrompt = null
                     controller.updateLockedStatus(AuthController.STATUS_RETRY_REQUIRED)
                 }
@@ -90,6 +128,7 @@ class BiometricAuth(
                     errorCode: Int,
                     errString: CharSequence,
                 ) {
+                    convergence.notePromptAnswered()
                     activePrompt = null
                     when (PromptGate.onTransientError(transientRetriesUsed, errorCode)) {
                         PromptGate.RetryDecision.RETRY -> scheduleTransientRetry()
@@ -125,17 +164,18 @@ class BiometricAuth(
         if (controller.state.value != AuthState.LOCKED) return
         val delayMs = PromptGate.retryDelayMs(transientRetriesUsed)
         transientRetriesUsed += 1
-        val runnable = Runnable {
-            if (controller.state.value != AuthState.LOCKED) {
-                pendingRetry = null
-                return@Runnable
+        val runnable =
+            Runnable {
+                if (controller.state.value != AuthState.LOCKED) {
+                    pendingRetry = null
+                    return@Runnable
+                }
+                if (activityIsResumed()) {
+                    pendingRetry = null
+                    if (!tryConvergeFromDeviceUnlock()) attemptPrompt()
+                }
+                // Keep the retry pending for flushResumeRetry() if the host is paused.
             }
-            if (activityIsResumed()) {
-                pendingRetry = null
-                attemptPrompt()
-            }
-            // Keep the retry pending for flushResumeRetry() if the host is paused.
-        }
         clearPendingRetry()
         pendingRetry = runnable
         retryHandler.postDelayed(runnable, delayMs)
@@ -147,14 +187,38 @@ class BiometricAuth(
         if (controller.state.value == AuthState.LOCKED && activityIsResumed()) {
             pendingRetry = null
             retryHandler.removeCallbacks(runnable)
-            attemptPrompt()
+            if (!tryConvergeFromDeviceUnlock()) attemptPrompt()
         }
     }
 
-    private fun activityIsResumed(): Boolean =
-        activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+    private fun tryConvergeFromDeviceUnlock(): Boolean {
+        if (!convergence.isArmed || !convergence.consume(controller.state.value == AuthState.LOCKED)) return false
+        convergeFromDeviceCredential()
+        return true
+    }
+
+    private fun convergeFromDeviceCredential() {
+        unregisterConvergenceReceiverQuietly()
+        clearPendingRetry()
+        activePrompt?.cancelAuthentication()
+        activePrompt = null
+        controller.unlock()
+    }
+
+    private fun unregisterConvergenceReceiverQuietly() {
+        if (!convergenceReceiverRegistered) return
+        convergenceReceiverRegistered = false
+        try {
+            activity.unregisterReceiver(convergenceReceiver)
+        } catch (_: IllegalArgumentException) {
+            // The receiver is already unregistered.
+        }
+    }
+
+    private fun activityIsResumed(): Boolean = activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
 
     fun cancel() {
+        unregisterConvergenceReceiverQuietly()
         clearPendingRetry()
         activePrompt?.cancelAuthentication()
         activePrompt = null
