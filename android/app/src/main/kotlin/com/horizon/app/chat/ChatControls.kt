@@ -90,10 +90,10 @@ internal fun ChatAction(
             Modifier.selectable(selected, enabled = enabled, role = Role.Tab, onClick = onClick)
         }
     Box(
-        modifier.chatTag(tag)
+        modifier.then(action)
             .then(if (enabled) Modifier else Modifier.semantics { disabled() })
+            .chatTag(tag)
             .background(if (selected == true) colors.primaryContainer else colors.surfaceVariant, shape)
-            .then(action)
             .heightIn(min = ThemeRegistry.spacing.xxl.dp)
             .padding(horizontal = ThemeRegistry.spacing.sm.dp, vertical = ThemeRegistry.spacing.xs.dp),
         contentAlignment = Alignment.CenterStart,
