@@ -20,26 +20,6 @@
 
 ---
 
-## Brand Identity
-
-| Wordmark / Logo | App Icon |
-| :---: | :---: |
-| <img src="docs/assets/logo.png" alt="Hermes Horizon Logo" width="420" /> | <img src="docs/assets/icon.png" alt="Hermes Horizon App Icon" width="112" /> |
-
-Hermes Horizon uses the **Dusk** design system (`:core:design` — `DuskTokens`), built around calm low-glare dark surfaces and warm sunrise peach accents:
-
-| Role | Token | Hex |
-| --- | --- | --- |
-| Background | `bg` | `#0a0d13` |
-| Surfaces | `surface_s0` – `surface_s4` | `#0e121a` · `#141a25` · `#1a2130` · `#212a3b` · `#2b3548` |
-| Primary Accent | `primary` / `primary_dim` | `#ffae83` / `#ffc7a8` |
-| Success / Warning / Danger | `success` / `warning` / `danger` | `#7be0b0` / `#f2c14e` / `#ff8fa3` |
-| Typography | `font_body` / `font_mono` | `RobotoFlex` / `RobotoMono` |
-
-Editable vector sources live alongside the PNGs in `docs/assets/` (`banner.svg`, `logo.svg`, `icon.svg`).
-
----
-
 ## What Is Hermes Horizon?
 
 **Hermes Horizon** is a **private, local-first Android companion** and **localhost HTTPS gateway** for **Hermes Agent**. Instead of routing your conversations, approvals, or credentials through third-party cloud relays, your phone talks directly to your own machine over loopback/private transport with strict privacy guardrails built in from day one.
@@ -90,6 +70,26 @@ These preview screenshots come directly from the latest **Batch B003 / F02** UI 
 | **Future Phases** | Desktop parity, companion/device tools, interconnected Vault dashboards, Phase 2 iOS | 🔮 Planned |
 
 > **No binary/Play Store release is published yet.** Internal APK builds are currently local pre-release artifacts only.
+
+---
+
+## Brand Identity
+
+| Wordmark / Logo | App Icon |
+| :---: | :---: |
+| <img src="docs/assets/logo.png" alt="Hermes Horizon Logo" width="420" /> | <img src="docs/assets/icon.png" alt="Hermes Horizon App Icon" width="112" /> |
+
+Hermes Horizon uses the **Dusk** design system (`:core:design` — `DuskTokens`), built around calm low-glare dark surfaces and warm sunrise peach accents:
+
+| Role | Token | Hex |
+| --- | --- | --- |
+| Background | `bg` | `#0a0d13` |
+| Surfaces | `surface_s0` – `surface_s4` | `#0e121a` · `#141a25` · `#1a2130` · `#212a3b` · `#2b3548` |
+| Primary Accent | `primary` / `primary_dim` | `#ffae83` / `#ffc7a8` |
+| Success / Warning / Danger | `success` / `warning` / `danger` | `#7be0b0` / `#f2c14e` / `#ff8fa3` |
+| Typography | `font_body` / `font_mono` | `RobotoFlex` / `RobotoMono` |
+
+Editable vector sources live alongside the PNGs in `docs/assets/` (`banner.svg`, `logo.svg`, `icon.svg`).
 
 ---
 
