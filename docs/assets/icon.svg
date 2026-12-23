@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#141a25"/>
+      <stop offset="100%" stop-color="#0a0d13"/>
+    </linearGradient>
+    <radialGradient id="ambient" cx="50%" cy="58%" r="48%">
+      <stop offset="0%" stop-color="#ffae83" stop-opacity="0.30"/>
+      <stop offset="55%" stop-color="#ffae83" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#0a0d13" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="arc" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffd4bc"/>
+      <stop offset="50%" stop-color="#ffae83"/>
+      <stop offset="100%" stop-color="#f29568"/>
+    </linearGradient>
+    <linearGradient id="sun" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffc7a8" stop-opacity="0.85"/>
+      <stop offset="100%" stop-color="#ffae83" stop-opacity="0.18"/>
+    </linearGradient>
+    <clipPath id="squircle">
+      <rect x="0" y="0" width="512" height="512" rx="112"/>
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#squircle)">
+    <!-- Background -->
+    <rect width="512" height="512" fill="url(#bg)"/>
+    <rect width="512" height="512" fill="url(#ambient)"/>
+
+    <!-- Subtle inner halo rings -->
+    <circle cx="256" cy="284" r="158" fill="none" stroke="rgba(255,174,131,0.12)" stroke-width="2"/>
+    <circle cx="256" cy="284" r="196" fill="none" stroke="rgba(255,255,255,0.05)" stroke-width="1.5"/>
+
+    <!-- Rising sun dome -->
+    <path d="M 152 292 A 104 104 0 0 1 360 292 Z" fill="url(#sun)"/>
+    <path d="M 168 292 A 88 88 0 0 1 344 292" fill="none" stroke="url(#arc)" stroke-width="12" stroke-linecap="round"/>
+
+    <!-- Minimal winged "H" silhouette intersecting horizon -->
+    <path d="M 122 292 L 170 184" stroke="#ffc7a8" stroke-width="22" stroke-linecap="round"/>
+    <path d="M 390 292 L 342 184" stroke="#ffc7a8" stroke-width="22" stroke-linecap="round"/>
+
+    <!-- Crisp horizon crossbar -->
+    <line x1="108" y1="292" x2="404" y2="292" stroke="#eaeef6" stroke-width="22" stroke-linecap="round"/>
+
+    <!-- Reflection / base cadence bars -->
+    <line x1="158" y1="336" x2="354" y2="336" stroke="#ffae83" stroke-opacity="0.72" stroke-width="13" stroke-linecap="round"/>
+    <line x1="202" y1="370" x2="310" y2="370" stroke="#ffae83" stroke-opacity="0.38" stroke-width="10" stroke-linecap="round"/>
+
+    <!-- Mint live local-first node -->
+    <circle cx="256" cy="144" r="16" fill="#7be0b0"/>
+    <circle cx="256" cy="144" r="28" fill="none" stroke="#7be0b0" stroke-opacity="0.32" stroke-width="3"/>
+
+    <!-- Rim highlight -->
+    <rect x="2" y="2" width="508" height="508" rx="110" fill="none" stroke="rgba(255,255,255,0.10)" stroke-width="4"/>
+  </g>
+</svg>
