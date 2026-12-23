@@ -20,6 +20,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
@@ -42,34 +43,41 @@ internal fun ChatField(
     keyboard: KeyboardType = KeyboardType.Text,
 ) {
     val colors = MaterialTheme.colorScheme
-    BasicTextField(
-        value = value,
-        onValueChange = change,
-        modifier = modifier.chatTag(tag),
-        singleLine = true,
-        keyboardOptions = KeyboardOptions(keyboardType = keyboard, autoCorrectEnabled = false),
-        visualTransformation =
-            if (keyboard == KeyboardType.Password) {
-                PasswordVisualTransformation()
-            } else {
-                VisualTransformation.None
-            },
-        textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.onSurface),
-        cursorBrush = SolidColor(colors.primary),
-        decorationBox = { field ->
-            Box(
-                Modifier.fillMaxWidth().heightIn(min = ThemeRegistry.spacing.xxl.dp)
-                    .border(ThemeRegistry.hairlineStroke, colors.outline, MaterialTheme.shapes.small)
-                    .padding(horizontal = ThemeRegistry.spacing.sm.dp, vertical = ThemeRegistry.spacing.xs.dp),
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                if (value.isEmpty()) {
-                    Text(label, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+    Box(modifier, contentAlignment = Alignment.CenterStart) {
+        BasicTextField(
+            value = value,
+            onValueChange = change,
+            modifier = Modifier.chatTag(tag),
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = keyboard, autoCorrectEnabled = false),
+            visualTransformation =
+                if (keyboard == KeyboardType.Password) {
+                    PasswordVisualTransformation()
+                } else {
+                    VisualTransformation.None
+                },
+            textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.onSurface),
+            cursorBrush = SolidColor(colors.primary),
+            decorationBox = { field ->
+                Box(
+                    Modifier.fillMaxWidth().heightIn(min = ThemeRegistry.spacing.xxl.dp)
+                        .border(ThemeRegistry.hairlineStroke, colors.outline, MaterialTheme.shapes.small)
+                        .padding(horizontal = ThemeRegistry.spacing.sm.dp, vertical = ThemeRegistry.spacing.xs.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    field()
                 }
-                field()
-            }
-        },
-    )
+            },
+        )
+        if (value.isEmpty()) {
+            Text(
+                label,
+                Modifier.padding(horizontal = ThemeRegistry.spacing.sm.dp).clearAndSetSemantics {},
+                color = colors.onSurfaceVariant,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+    }
 }
 
 @Suppress("LongParameterList")
