@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/banner.png" alt="Hermes Horizon — Private, local-first Android companion and HTTPS gateway for Hermes Agent" width="100%" />
+  <img src="docs/assets/banner.png" alt="Hermes Horizon — Private, hardened mobile companion for local and cloud-hosted Hermes Agent instances" width="100%" />
 </p>
 
 > [!WARNING]
@@ -8,7 +8,13 @@
 > **Hermes Horizon is under active development and has not published an official release yet.**
 > To try the current pre-release version, **clone this repository via Git** and build it locally (see [Getting Started](#getting-started-clone--build-pre-release)).
 >
-> **Contributors welcome!** If you're interested in local-first Android apps, Compose Material 3, A2UI streaming interfaces, or hardened FastAPI gateways, jump into the issues or open a pull request to help build it.
+> **Contributors welcome!** If you're interested in hardened Android apps, Compose Material 3, rich streaming A2UI chat interfaces, or secure FastAPI gateways, jump into the issues or open a pull request to help build it.
+
+> [!IMPORTANT]
+> **Disclaimer & Trademark Notice**
+>
+> **Hermes Horizon is an independent project and is not part of, affiliated with, endorsed by, or sponsored by Hermes, Hermes Mobile, or Nous Research.**
+> All trademarks, service marks, product names, logos, and copyrighted terms referenced in this repository belong strictly to their respective copyright owners. No ownership of any third-party brand or intellectual property is claimed here.
 
 <p align="center">
   <img src="https://img.shields.io/badge/status-under%20active%20development-f2c14e?style=flat-square&labelColor=0e121a" alt="Status: Under Active Development" />
@@ -22,54 +28,129 @@
 
 ## What Is Hermes Horizon?
 
-**Hermes Horizon** is a **private, local-first Android companion** and **localhost HTTPS gateway** for **Hermes Agent**. Instead of routing your conversations, approvals, or credentials through third-party cloud relays, your phone talks directly to your own machine over loopback/private transport with strict privacy guardrails built in from day one.
+**Hermes Horizon** is a mobile companion app for **Hermes Agent** — similar in purpose to **Nous Research's recently released Hermes Mobile**, letting you install the app on your phone and connect directly to your **local or cloud-hosted Hermes instances** from anywhere.
 
-- **Local-first by default:** Loopback HTTPS FastAPI gateway (`127.0.0.1:8643`) with optional, owner-only, default-OFF private mesh access.
-- **Hardened mobile client:** Biometric + device-credential lock gate, `FLAG_SECURE`, pause re-lock, `allowBackup="false"`, and Room + SQLCipher encrypted offline outbox queue.
-- **Rich A2UI chat (in progress — Batch B003):** Atomic staged surfaces, validated forms, single/multi-select prompts, durable approval cards, masked ephemeral secret entry, and graceful plain-text fallbacks.
-- **Zero telemetry:** No analytics, crash reporting, or ad SDKs — dependencies and permissions are statically allowlisted in CI.
+Where Hermes Horizon goes further is its focus on **hardened mobile security**, **rich interactive A2UI chat**, and **zero telemetry** — adding capabilities not found in the standard mobile experience.
 
----
+### How It Works
 
-## UI Preview — Batch B003 (F02) Mockups
+1. **Install on your phone** — build the Android companion locally from this repository.
+2. **Connect to your Hermes instance** — talk directly to your own **local** machine (default loopback HTTPS gateway at `127.0.0.1:8643`), an **opt-in private mesh** address, or a **cloud-hosted** Hermes instance.
+3. **Chat, review, and approve safely** — stream answers, complete inline forms, pick choices, approve sensitive actions, and pass one-time secrets without exposing them to chat history or logs.
+4. **Stay protected offline** — if your connection drops, partial responses are preserved and new messages queue in encrypted storage until you reconnect.
 
-These preview screenshots come directly from the latest **Batch B003 / F02** UI mockups designed by **Shuri** (`step-2.2-b003-ui-mockups.html`). They illustrate the target **Rich Streaming A2UI Chat & Interactive Prompts** experience currently under active development.
+### What Makes It Different From Hermes Mobile
 
-### Screens 1–4 · Streaming, Forms, Select & Suggested Answers
-
-<p align="center">
-  <img src="docs/assets/b003-mockups-1-4.png" alt="Hermes Horizon B003 UI Mockups — Screens 1 to 4: Streaming text and staged surfaces, validated forms, single and multi-select with trailing Other, and suggested answers with always-available typing" width="100%" />
-</p>
-
-### Screens 5–8 · Approvals, Secrets, Fallback & Offline Queue
-
-<p align="center">
-  <img src="docs/assets/b003-mockups-5-8.png" alt="Hermes Horizon B003 UI Mockups — Screens 5 to 8: Durable pending approval cards, masked live-only secret prompts, plain-text fallback for unsupported content, and encrypted offline FIFO retry queue" width="100%" />
-</p>
-
-| # | Screen | Scope | Key Behaviour |
-| --- | --- | --- | --- |
-| 1 | Streaming text, surface staged | `R-009` · `S11` | Text deltas stream live while surfaces stay hidden until atomically committed |
-| 2 | Form — validation, then settled | `R-010` · `S12` | Field-level validation blocks invalid submits; valid forms lock read-only after one send |
-| 3 | Single & multi-select, trailing Other | `R-011` · `R-013` · `S13` | Clean choice cards with optional custom `Other` input trailing every list |
-| 4 | Suggested answers + free typing | `R-012` · `R-013` · `S14` | Quick-reply chips accelerate replies while the composer stays available |
-| 5 | Approval — pending never vanishes | `R-014` · `S15` | Pending approvals persist across restarts until explicitly approved or denied |
-| 6 | Secret prompt — masked, vanishes | `R-015` · `S16` | Masked live-only input; cleared on submit/cancel/dismiss, never stored or logged |
-| 7 | Unsupported content fallback | `R-016` · `S17` | Unknown components degrade cleanly to plain text with a clear note — never a crash |
-| 8 | Connection loss — explicit retry | `R-017` · `S18` | Coherent partial text, encrypted FIFO outbox surviving restart, explicit retry |
+- **Hardened mobile client:** Biometric and device-credential lock gate, screen-capture protection (`FLAG_SECURE`), automatic re-lock on background/pause, backups disabled (`allowBackup="false"`), and minimal allowlisted permissions.
+- **Rich A2UI chat:** Live streaming replies paired with atomic staged cards, validated inline forms, single/multi-select pickers with a custom **Other** field, and quick-reply chips where free typing is always available.
+- **Safer approvals & one-time secrets:** Pending approvals survive app restarts until you explicitly approve or deny; one-time secret prompts are masked, live-only, and never saved to history, logs, or disk.
+- **Encrypted offline queue & graceful fallbacks:** Offline messages stay encrypted on device (`Room + SQLCipher`) and deliver in order with no duplicates, while unsupported content degrades cleanly to readable plain text.
+- **Zero telemetry:** No analytics, crash reporting, or ad SDKs — enforced automatically by static CI checks.
+- **More planned:** Desktop parity, companion device tools, connected dashboards, and an iOS companion.
 
 ---
 
-## Development Status & Roadmap
+## UI Preview
 
-| Batch / Phase | Scope | Status |
-| --- | --- | --- |
-| **B001 · Epic 0** | Multi-module Android shell, Dusk design tokens (`DC-1`), lock gate, localhost HTTPS gateway, static privacy guards | ✅ Foundation complete (`0.1.0` internal) |
-| **B002 · F01** | Core networking/session/storage (`Room + SQLCipher`), onboarding, settings, encrypted offline outbox queue, opt-in private mesh access (`R-001`–`R-008`), biometric/credential convergence fixes | ✅ Complete (`0.1.0` internal build candidate) |
-| **B003 · F02** | Rich streaming A2UI chat & interactive prompts (`R-009`–`R-017`, `S11`–`S18` — mockups above) | 🚧 **In progress** (design & planning) |
-| **Future Phases** | Desktop parity, companion/device tools, interconnected Vault dashboards, Phase 2 iOS | 🔮 Planned |
+Each screen below shows one part of the rich streaming chat and interactive prompt experience being built for Hermes Horizon.
 
-> **No binary/Play Store release is published yet.** Internal APK builds are currently local pre-release artifacts only.
+<table>
+  <tr>
+    <td width="250" align="center" valign="middle">
+      <img src="docs/assets/screens/screen-1-streaming.png" alt="Live streaming text and staged cards" width="220" />
+    </td>
+    <td valign="middle">
+      <h3>Live Streaming &amp; Staged Cards</h3>
+      <p>Replies stream in word by word while interactive cards stay hidden until complete, then appear all at once — never half-drawn.</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="250" align="center" valign="middle">
+      <img src="docs/assets/screens/screen-2-forms.png" alt="Inline forms with validation" width="220" />
+    </td>
+    <td valign="middle">
+      <h3>Inline Forms with Validation</h3>
+      <p>Checks required fields before you can send. After submitting once, the form locks read-only to prevent duplicate entries.</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="250" align="center" valign="middle">
+      <img src="docs/assets/screens/screen-3-select.png" alt="Single and multi-select choices" width="220" />
+    </td>
+    <td valign="middle">
+      <h3>Single &amp; Multi-Select Choices</h3>
+      <p>Pick one option or check several in a single card. Every list ends with an <strong>Other</strong> option for a custom answer.</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="250" align="center" valign="middle">
+      <img src="docs/assets/screens/screen-4-suggestions.png" alt="Suggested replies and free typing" width="220" />
+    </td>
+    <td valign="middle">
+      <h3>Suggested Replies &amp; Free Typing</h3>
+      <p>Tap a quick-reply chip for speed, or type freely at any time — the message box never disappears.</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="250" align="center" valign="middle">
+      <img src="docs/assets/screens/screen-5-approval.png" alt="Persistent approval requests" width="220" />
+    </td>
+    <td valign="middle">
+      <h3>Persistent Approval Requests</h3>
+      <p>Sensitive actions wait until you tap <strong>Approve</strong> or <strong>Deny</strong>. Pending requests stay visible even after an app restart.</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="250" align="center" valign="middle">
+      <img src="docs/assets/screens/screen-6-secret.png" alt="One-time masked secret prompt" width="220" />
+    </td>
+    <td valign="middle">
+      <h3>One-Time Masked Secret Entry</h3>
+      <p>Masks passcodes and tokens, clears them immediately after use or dismissal, and never writes them to history, logs, or disk.</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="250" align="center" valign="middle">
+      <img src="docs/assets/screens/screen-7-fallback.png" alt="Graceful plain-text fallback" width="220" />
+    </td>
+    <td valign="middle">
+      <h3>Graceful Plain-Text Fallback</h3>
+      <p>Displays unsupported content as readable plain text with a brief note instead of crashing or showing a blank card.</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="250" align="center" valign="middle">
+      <img src="docs/assets/screens/screen-8-offline.png" alt="Offline mode and encrypted retry queue" width="220" />
+    </td>
+    <td valign="middle">
+      <h3>Offline Mode &amp; Retry Queue</h3>
+      <p>Keeps partial answers when the connection drops and queues new messages encrypted on device to deliver in order once back online.</p>
+    </td>
+  </tr>
+</table>
+
+---
+
+## Development Status
+
+> **No binary or Play Store release is published yet.** Builds are currently local pre-release artifacts compiled from source.
+
+### What's Done
+
+- Multi-module Android app shell with the calm dark **Dusk** design system
+- Biometric and device-credential lock gate with screen capture protection (`FLAG_SECURE`) and automatic pause re-lock
+- Localhost-only HTTPS FastAPI gateway with health checks and static security guards
+- Core networking, session handling, onboarding, and settings
+- Encrypted offline message queue (`Room + SQLCipher`) and opt-in, default-OFF private mesh access
+- Automated static checks for privacy allowlists, minimal permissions, and design-token hygiene
+
+### Coming Next
+
+- Rich live-streaming A2UI chat with staged cards, validated inline forms, choice pickers, and quick-reply chips
+- Persistent approval requests and one-time masked secret prompts
+- Graceful plain-text fallbacks and explicit offline retry UX
+- Desktop parity, companion device tools, and connected dashboards
+- iOS companion app
 
 ---
 
@@ -89,7 +170,7 @@ Hermes Horizon uses the **Dusk** design system (`:core:design` — `DuskTokens`)
 | Success / Warning / Danger | `success` / `warning` / `danger` | `#7be0b0` / `#f2c14e` / `#ff8fa3` |
 | Typography | `font_body` / `font_mono` | `RobotoFlex` / `RobotoMono` |
 
-Editable vector sources live alongside the PNGs in `docs/assets/` (`banner.svg`, `logo.svg`, `icon.svg`).
+Editable vector sources live alongside the PNGs in `docs/assets/` (`banner.svg`, `logo.svg`).
 
 ---
 
@@ -110,7 +191,7 @@ Editable vector sources live alongside the PNGs in `docs/assets/` (`banner.svg`,
 - `scripts/` — Static privacy, theme-token, and immutability guards; dev TLS cert generator; QA runner
 - `ci/` — Independent build/QA tool binding (`ci/tool-binding.txt`) and CI workflow (`ci/workflows/ci.yml`)
 - `tests/` — Contract verification suite (`tests/contract/`, `tests/approved/`)
-- `docs/assets/` — Branding assets (`banner`, `logo`, `icon` in SVG + PNG) and Shuri's B003 UI mockup screenshots
+- `docs/assets/` — Branding assets (`banner` and `logo` in SVG + PNG, app `icon.png`) and UI preview screenshots (`screens/`)
 
 ---
 
@@ -178,7 +259,7 @@ bash scripts/run_qa_suite.sh --plan --report build/qa-plan.md
 
 Hermes Horizon is early and actively taking shape — **contributions, design feedback, bug reports, and security reviews are all welcome.**
 
-1. **Pick a topic:** Check open GitHub Issues (especially **Batch B003 / F02** streaming A2UI chat stories) or open a new issue before starting large changes.
+1. **Pick a topic:** Browse open GitHub Issues or open a new issue before starting larger changes.
 2. **Follow the guardrails:**
    - Keep UI styling inside `:core:design` tokens (`DuskTokens`) — no hardcoded hex colors in Compose screens.
    - Do not introduce analytics/tracking SDKs, extra permissions, or plaintext secrets.
