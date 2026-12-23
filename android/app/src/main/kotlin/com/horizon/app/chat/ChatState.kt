@@ -32,9 +32,22 @@ internal data class Conversation(
 ) {
     val streaming: Boolean get() = ACTIVE_TURN in turns.values
 
-    fun accept(turn: String): Conversation {
-        if (turn.isEmpty() || turn in turns) return this
-        return copy(turns = turns + (turn to ACTIVE_TURN))
+    fun accept(
+        receipt: JSONObject,
+        text: String,
+    ): Conversation {
+        val turn = receipt.string("turnId")
+        val input = receipt.string("inputId")
+        if (turn.isEmpty() || input.isEmpty()) return this
+        val updatedTurns = if (turn in turns) turns else turns + (turn to ACTIVE_TURN)
+        val updatedEntries = entries.toMutableList()
+        if (entries.none { it.string("id") == input }) {
+            val firstReply = entries.indexOfFirst { it.string("turnId") == turn }
+            val userMessage =
+                json("kind" to "message", "id" to input, "role" to "user", "text" to text, "turnId" to turn)
+            updatedEntries.add(if (firstReply < 0) entries.size else firstReply, userMessage)
+        }
+        return copy(entries = updatedEntries, turns = updatedTurns)
     }
 
     fun apply(record: ChatStreamRecord.Event): Conversation {
@@ -52,7 +65,12 @@ internal data class Conversation(
                         entries =
                             replace(
                                 message,
-                                json("kind" to "message", "id" to message, "text" to text + payload.string("text")),
+                                json(
+                                    "kind" to "message",
+                                    "id" to message,
+                                    "text" to text + payload.string("text"),
+                                    "turnId" to turn,
+                                ),
                             ),
                         turns = turns + (turn to ACTIVE_TURN),
                     )
@@ -64,7 +82,7 @@ internal data class Conversation(
                         this
                     } else {
                         copy(
-                            entries = replace(surface, surfaceEntry(committed)),
+                            entries = replace(surface, surfaceEntry(committed).put("turnId", turn)),
                             turns = turns + (turn to ACTIVE_TURN),
                         )
                     }

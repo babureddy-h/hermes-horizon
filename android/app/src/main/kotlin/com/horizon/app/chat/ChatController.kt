@@ -237,7 +237,7 @@ internal class ChatController(
             if (conversation != null) {
                 val updated =
                     if (item.prompt == null) {
-                        conversation.accept(receipt.string("turnId"))
+                        conversation.accept(receipt, item.body.string("text"))
                     } else {
                         conversation.settle(item.prompt, receipt, item.body.optInt("promptRevision"))
                     }
