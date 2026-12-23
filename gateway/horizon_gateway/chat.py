@@ -255,9 +255,12 @@ class Chat:
         turn["step"] += 1
         cid = state["conversationId"]
         data = envelope(cid, turn, kind, payload)
-        if kind == "secret_prompt":
+        if kind in {"secret_prompt", "secret_prompt_closed"}:
             self.commit(state)
-            self.open_secret(cid, data)
+            if kind == "secret_prompt":
+                self.open_secret(cid, data)
+            else:
+                self.close_secret((cid, data["promptId"]), payload["reason"])
         else:
             self.commit(state, data)
 
@@ -293,6 +296,11 @@ class Chat:
         old = state["entries"].get(sid)
         if old and old.get("kind") == "surface" and old["revision"] >= revision:
             return
+        if old and old.get("kind") == "surface":
+            old_pid = old["surface"].get("promptId")
+            old_prompt = state["prompts"].get(old_pid)
+            if old_prompt and old_prompt["surfaceId"] == sid and old_prompt["status"] == "open":
+                old_prompt["status"] = "superseded"
         entry = state["entries"][sid] = {
             "kind": "surface", "id": sid, "surface": surface, "revision": revision,
             "turnId": turn["turnId"], "status": "open",
@@ -306,6 +314,8 @@ class Chat:
         if old_prompt and old_prompt["revision"] >= revision:
             entry.update(status=old_prompt["status"], settlement=old_prompt["settlement"])
             return
+        if old_prompt and old_prompt["status"] == "open":
+            state["entries"][old_prompt["surfaceId"]]["status"] = "superseded"
         prompt = {
             "promptId": pid, "surfaceId": sid, "kind": kind,
             "revision": revision, "status": "open", "settlement": None,
@@ -480,6 +490,8 @@ async def message(request: Request, cid: str) -> dict:
     previous = replay(state, key, "message", body)
     if previous is not None:
         chat.store.flush_effects()
+        if state["turns"][previous["turnId"]]["state"] == "active":
+            chat.start_worker(cid)
         return previous
     errors = {}
     if not nonblank(body.get("text")):
@@ -527,6 +539,8 @@ async def prompt_response(request: Request, cid: str, pid: str) -> dict:
     previous = replay(state, key, f"prompt:{pid}", body)
     if previous is not None:
         chat.store.flush_effects()
+        if state["turns"][previous["followUpTurnId"]]["state"] == "active":
+            chat.start_worker(cid)
         return previous
     prompt = state["prompts"].get(pid)
     if prompt is None:
@@ -542,6 +556,8 @@ async def prompt_response(request: Request, cid: str, pid: str) -> dict:
         fail(400, "invalid_answer", fieldErrors=errors)
     if revision != prompt["revision"]:
         fail(409, "stale_revision")
+    if prompt["status"] == "superseded":
+        fail(409, "prompt_conflict")
     if prompt["status"] != "open":
         fail(409, "settled")
     props = state["entries"][prompt["surfaceId"]]["surface"]["props"]
