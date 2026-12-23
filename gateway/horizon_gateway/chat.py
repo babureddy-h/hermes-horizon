@@ -120,6 +120,16 @@ class Chat:
         self.approval_ttl = seconds("HORIZON_APPROVAL_TTL_SECONDS", 900)
         self.heartbeat = seconds("HORIZON_SSE_HEARTBEAT_SECONDS", 15, float)
         self.store = ChatStore(directory, path_setting("HORIZON_AGENT_EFFECTS"))
+        if directory is not None and fixture_path is not None:
+            # A different fixture on the same state dir starts a fresh
+            # effects observation log; a plain restart (same fixture)
+            # preserves effects, conversation state, and the journal.
+            fingerprint = sha256(fixture_path.read_bytes()).hexdigest()
+            marker = directory / ".fixture-fingerprint"
+            previous = marker.read_text(encoding="utf-8").strip() if marker.is_file() else None
+            if previous is not None and previous != fingerprint:
+                self.store.reset_effects()
+            marker.write_text(fingerprint, encoding="utf-8")
         self.workers: dict[str, asyncio.Task] = {}
         self.subscribers: dict[str, set[asyncio.Queue]] = defaultdict(set)
         self.secrets: dict[tuple[str, str], SecretChallenge] = {}

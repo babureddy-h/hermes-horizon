@@ -46,7 +46,13 @@ def choice_answer(kind: str, props: dict, answer: dict) -> tuple[dict, list[str]
     if not isinstance(selected, list) or any(
         not isinstance(item, str) or item not in options for item in selected
     ):
-        errors["optionIds"] = "Expected known option IDs"
+        bad = [
+            str(item) for item in selected
+            if not isinstance(item, str) or item not in options
+        ] if isinstance(selected, list) else []
+        errors["optionIds"] = (
+            f"Unknown option IDs: {', '.join(bad)}" if bad else "Expected known option IDs"
+        )
     elif len(selected) != len(set(selected)):
         errors["optionIds"] = "Duplicate options"
     if other is not None and (not isinstance(other, str) or not other.strip()):

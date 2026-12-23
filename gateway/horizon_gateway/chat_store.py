@@ -40,6 +40,17 @@ class ChatStore:
             );
         """)
 
+    def reset_effects(self) -> None:
+        """Start a fresh effects observation log (state/journal persist)."""
+        if self.effects is None:
+            return
+        with self.db:
+            self.db.execute("DELETE FROM effects")
+            self.db.execute("DELETE FROM effect_position")
+        self.effects.parent.mkdir(parents=True, exist_ok=True)
+        with self.effects.open("w", encoding="utf-8"):
+            pass
+
     def get(self, cid: str) -> dict | None:
         row = self.db.execute(
             "SELECT state FROM conversations WHERE cid = ?", (cid,)
