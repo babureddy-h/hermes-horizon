@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
@@ -89,15 +90,16 @@ internal fun ChatAction(
         } else {
             Modifier.selectable(selected, enabled = enabled, role = Role.Tab, onClick = onClick)
         }
-    Box(
-        modifier.then(action)
-            .then(if (enabled) Modifier else Modifier.semantics { disabled() })
-            .chatTag(tag)
-            .background(if (selected == true) colors.primaryContainer else colors.surfaceVariant, shape)
-            .heightIn(min = ThemeRegistry.spacing.xxl.dp)
-            .padding(horizontal = ThemeRegistry.spacing.sm.dp, vertical = ThemeRegistry.spacing.xs.dp),
-        contentAlignment = Alignment.CenterStart,
-    ) {
-        Text(label, color = if (enabled) colors.onSurface else colors.onSurfaceVariant)
-    }
+    Text(
+        text = label,
+        modifier =
+            modifier.then(action)
+                .then(if (enabled) Modifier else Modifier.semantics { disabled() })
+                .chatTag(tag)
+                .background(if (selected == true) colors.primaryContainer else colors.surfaceVariant, shape)
+                .heightIn(min = ThemeRegistry.spacing.xxl.dp)
+                .wrapContentHeight(Alignment.CenterVertically)
+                .padding(horizontal = ThemeRegistry.spacing.sm.dp, vertical = ThemeRegistry.spacing.xs.dp),
+        color = if (enabled) colors.onSurface else colors.onSurfaceVariant,
+    )
 }
