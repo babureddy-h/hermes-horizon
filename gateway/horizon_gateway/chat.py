@@ -10,12 +10,14 @@ from collections import defaultdict
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+from time import time
 from uuid import uuid4
 
 from fastapi import APIRouter, FastAPI, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
 from horizon_gateway.chat_store import ChatStore
+from horizon_gateway.prompt_answers import supports_prompt, validate_answer
 
 router = APIRouter(prefix="/v1/conversations")
 
@@ -105,6 +107,7 @@ class Chat:
         self.fixture = json.loads(fixture_path.read_text(encoding="utf-8")) if fixture_path else {
             "conversations": [{"conversationId": "conv-1", "title": "Main"}],
         }
+        self.approval_ttl = seconds("HORIZON_APPROVAL_TTL_SECONDS", 900)
         self.heartbeat = seconds("HORIZON_SSE_HEARTBEAT_SECONDS", 15, float)
         self.store = ChatStore(directory, path_setting("HORIZON_AGENT_EFFECTS"))
         self.workers: dict[str, asyncio.Task] = {}
@@ -229,18 +232,98 @@ class Chat:
             })
             entry["text"] += payload["text"]
         elif kind == "surface_commit":
-            surface = payload["surface"]
-            sid = surface["surfaceId"]
-            state["entries"][sid] = {
-                "kind": "surface", "id": sid, "surface": surface,
-                "revision": surface["revision"], "turnId": turn["turnId"], "status": "open",
-            }
+            self.commit_surface(state, turn, payload["surface"])
+        elif kind == "prompt_resolved":
+            prompt = state["prompts"].get(payload["promptId"])
+            if prompt and prompt["revision"] == payload["revision"] and prompt["status"] == "open":
+                self.settle(state, prompt, payload["settlement"])
         elif kind in {"turn_complete", "turn_error"}:
             turn["state"] = "complete" if kind == "turn_complete" else "error"
             turn.pop("echo", None)
             turn.pop("plan", None)
         turn["step"] += 1
         self.commit(state, envelope(state["conversationId"], turn, kind, payload))
+
+    def commit_surface(self, state: dict, turn: dict, surface: dict) -> None:
+        sid = surface["surfaceId"]
+        revision = surface["revision"]
+        old = state["entries"].get(sid)
+        if old and old.get("kind") == "surface" and old["revision"] >= revision:
+            return
+        entry = state["entries"][sid] = {
+            "kind": "surface", "id": sid, "surface": surface, "revision": revision,
+            "turnId": turn["turnId"], "status": "open",
+        }
+        pid = surface.get("promptId")
+        kind = surface.get("componentType")
+        config = self.fixture.get("prompts", {}).get(pid, {})
+        if not pid or config.get("kind", kind) != kind or not supports_prompt(kind, surface.get("props")):
+            return
+        old_prompt = state["prompts"].get(pid)
+        if old_prompt and old_prompt["revision"] >= revision:
+            entry.update(status=old_prompt["status"], settlement=old_prompt["settlement"])
+            return
+        prompt = {
+            "promptId": pid, "surfaceId": sid, "kind": kind,
+            "revision": revision, "status": "open", "settlement": None,
+            "turnId": turn["turnId"], "expiresAt": time() + self.approval_ttl if kind == "approval" else None,
+        }
+        state["prompts"][pid] = prompt
+
+    @staticmethod
+    def settle(state: dict, prompt: dict, settlement: dict, status: str = "settled") -> None:
+        prompt.update(status=status, settlement=settlement)
+        state["entries"][prompt["surfaceId"]].update(status=status, settlement=settlement)
+
+    def resolve(
+        self, state: dict, prompt: dict, answer: dict, display: str, body: dict | None = None,
+    ) -> dict:
+        cid = state["conversationId"]
+        pid = prompt["promptId"]
+        revision = prompt["revision"]
+        status = "expired" if body is None else "settled"
+        settlement = {"answer": answer, "displayText": display, "settledAt": now()}
+        self.settle(state, prompt, settlement, status)
+        effects = [{
+            "effect": "prompt_response", "conversationId": cid, "promptId": pid,
+            "promptRevision": revision, "answer": answer,
+        }]
+        result = {
+            "promptId": pid, "promptRevision": revision, "status": status,
+            "settlement": settlement, "followUpTurnId": None,
+        }
+        config = self.fixture.get("prompts", {}).get(pid, {})
+        if body is not None:
+            key = body["clientMsgId"]
+            effects[0]["clientMsgId"] = key
+            if prompt["kind"] == "approval" and answer["decision"] == "approve":
+                effects.extend({
+                    "effect": "protected_action", "conversationId": cid, "promptId": pid,
+                    "action": action,
+                } for action in config.get("gatedActions", []))
+            follow_up = self.enqueue(state, config.get("followUpTriggerText", ""))
+            result["followUpTurnId"] = follow_up["turnId"]
+            remember(state, key, f"prompt:{pid}", body, result)
+        event = envelope(cid, state["turns"][prompt["turnId"]], "prompt_resolved", {
+            "promptId": pid, "surfaceId": prompt["surfaceId"], "revision": revision,
+            "status": status, "settlement": settlement, "followUpTurnId": result["followUpTurnId"],
+        })
+        self.commit(state, event, tuple(effects))
+        if body is not None:
+            self.start_worker(cid)
+        return result
+
+    def expire_approvals(self, state: dict) -> None:
+        for prompt in state["prompts"].values():
+            deadline = prompt["expiresAt"]
+            if prompt["status"] == "open" and deadline is not None and time() >= deadline:
+                self.resolve(state, prompt, {"kind": "decision", "decision": "deny"}, "Deny")
+
+    async def sweep(self) -> None:
+        while True:
+            for state in self.store.conversations():
+                self.expire_approvals(state)
+            await asyncio.sleep(0.25)
 
     def stream(self, cid: str, cursor: int) -> StreamingResponse:
         async def records():
@@ -281,12 +364,14 @@ async def lifespan(app: FastAPI):
     for state in chat.store.conversations():
         if any(turn["state"] == "active" for turn in state["turns"].values()):
             chat.start_worker(state["conversationId"])
+    expiry = asyncio.create_task(chat.sweep())
     try:
         yield
     finally:
+        expiry.cancel()
         for task in chat.workers.values():
             task.cancel()
-        await asyncio.gather(*chat.workers.values(), return_exceptions=True)
+        await asyncio.gather(expiry, *chat.workers.values(), return_exceptions=True)
         chat.store.db.close()
 
 
@@ -298,7 +383,11 @@ def summarize(state: dict) -> dict:
 
 @router.get("")
 async def conversations(request: Request) -> dict:
-    return {"conversations": [summarize(state) for state in request.app.state.chat.store.conversations()]}
+    chat = request.app.state.chat
+    states = chat.store.conversations()
+    for state in states:
+        chat.expire_approvals(state)
+    return {"conversations": [summarize(state) for state in states]}
 
 
 @router.post("", status_code=201)
@@ -321,6 +410,7 @@ async def create_conversation(request: Request) -> dict:
 async def snapshot(request: Request, cid: str) -> dict:
     chat = request.app.state.chat
     state = chat.get(cid)
+    chat.expire_approvals(state)
     return summarize(state) | {
         "entries": list(state["entries"].values()),
         "promptStates": list(state["prompts"].values()),
@@ -377,3 +467,36 @@ async def events(request: Request, cid: str, after: str | None = None) -> Stream
         if cursor <= 2**63 - 1 and chat.store.has_cursor(cid, cursor):
             return chat.stream(cid, cursor)
     fail(409, "unknown_cursor", resyncRequired=True)
+
+
+@router.post("/{cid}/prompts/{pid}/responses")
+async def prompt_response(request: Request, cid: str, pid: str) -> dict:
+    body = await read_object(request, "invalid_answer")
+    key = idempotency_key(request, body)
+    chat = request.app.state.chat
+    state = chat.get(cid)
+    previous = replay(state, key, f"prompt:{pid}", body)
+    if previous is not None:
+        chat.store.flush_effects()
+        return previous
+    prompt = state["prompts"].get(pid)
+    if prompt is None:
+        if pid in chat.fixture.get("prompts", {}):
+            fail(409, "unrelated")
+        fail(404, "not_found")
+    chat.expire_approvals(state)
+    revision = body.get("promptRevision")
+    errors = {field: "Unknown field" for field in body.keys() - {"clientMsgId", "promptRevision", "answer"}}
+    if type(revision) is not int:
+        errors["promptRevision"] = "Expected an integer"
+    if errors:
+        fail(400, "invalid_answer", fieldErrors=errors)
+    if revision != prompt["revision"]:
+        fail(409, "stale_revision")
+    if prompt["status"] != "open":
+        fail(409, "settled")
+    props = state["entries"][prompt["surfaceId"]]["surface"]["props"]
+    answer, display, errors = validate_answer(prompt["kind"], props, body.get("answer"))
+    if errors:
+        fail(400, "invalid_answer", fieldErrors=errors)
+    return chat.resolve(state, prompt, answer, display, body)
