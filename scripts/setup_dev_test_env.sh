@@ -2,8 +2,8 @@
 set -euo pipefail
 
 # ==============================================================================
-# Hermes Horizon (prj-2612-04) — Reproducible Dev & QA Environment Setup
-# Batch B001 | macOS Host -> Android Client + Mac Gateway -> Hermes (8642)
+# Hermes Horizon — Reproducible Dev & QA Environment Setup
+# macOS Host -> Android Client + Mac Gateway -> Hermes (8642)
 # Privacy & Safety: NO plaintext secrets on disk; NO banking phone USB debug.
 # ==============================================================================
 

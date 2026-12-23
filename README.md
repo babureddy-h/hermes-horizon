@@ -265,3 +265,5 @@ Hermes Horizon is early and actively taking shape — **contributions, design fe
    - Do not introduce analytics/tracking SDKs, extra permissions, or plaintext secrets.
    - Run `bash scripts/static-checks.sh` and `bash scripts/check-theme-tokens.sh --check` before opening a PR.
 3. **Keep tests & contracts clean:** Pair behavioural changes with clear contract/unit coverage without weakening existing security checks.
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for full contributor guidelines, [SECURITY.md](SECURITY.md) for private vulnerability reporting, and [LICENSE](LICENSE) (MIT) for licensing terms.

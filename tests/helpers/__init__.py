@@ -1,4 +1,4 @@
-"""Helper package for the Hermes Horizon Sprint 1 immutable QA contract (prj-2612-04).
+"""Helper package for the Hermes Horizon immutable QA contract.
 
 Modules
 -------

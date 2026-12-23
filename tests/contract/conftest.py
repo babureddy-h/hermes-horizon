@@ -1,4 +1,4 @@
-"""Session fixtures for the Sprint 1 immutable contract suite (prj-2612-04).
+"""Session fixtures for the immutable contract suite.
 
 Fixtures defined here (all hard-fail with actionable messages; NEVER skip):
 

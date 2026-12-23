@@ -1,6 +1,6 @@
-# Sprint 1 Immutable Test Contract — Hermes Horizon (prj-2612-04)
+# Immutable Test Contract — Hermes Horizon
 
-Stage 3 frozen contract for Epic 0 / batch B001. These pytest cases are the
+Frozen contract suite for the core foundation. These pytest cases are the
 **QA-side specification**: they were written before any implementation exists
 and must FAIL on an empty repo (correct red state) and PASS once the build
 tool (`agy`) implements the Android app, the Mac gateway stub and the QA tooling.
