@@ -116,7 +116,7 @@ class Chat:
         self.fixture = json.loads(fixture_path.read_text(encoding="utf-8")) if fixture_path else {
             "conversations": [{"conversationId": "conv-1", "title": "Main"}],
         }
-        self.secret_ttl = seconds("HORIZON_SECRET_TTL_SECONDS", 300)
+        self.secret_ttl = seconds("HORIZON_SECRET_TTL_SECONDS", 120)
         self.approval_ttl = seconds("HORIZON_APPROVAL_TTL_SECONDS", 900)
         self.heartbeat = seconds("HORIZON_SSE_HEARTBEAT_SECONDS", 15, float)
         self.store = ChatStore(directory, path_setting("HORIZON_AGENT_EFFECTS"))
