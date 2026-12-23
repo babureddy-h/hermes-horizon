@@ -10,6 +10,10 @@ import android.util.Log
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
+import com.horizon.app.chat.ChatCache
+import com.horizon.app.chat.ChatController
+import com.horizon.app.chat.ChatGateway
+import com.horizon.app.chat.GatewayConnection
 import com.horizon.app.seam.SeamReceiver
 import com.horizon.core.network.AuthorizingPostTransport
 import com.horizon.core.network.AuthorizingTransport
@@ -32,6 +36,7 @@ import com.horizon.core.session.PendingItemRegistry
 import com.horizon.core.session.SessionController
 import com.horizon.core.session.SessionControllerOwner
 import com.horizon.core.session.SessionState
+import com.horizon.core.session.StoredCredential
 import com.horizon.core.storage.AndroidKeystoreCipher
 import com.horizon.core.storage.CredentialStore
 import com.horizon.core.storage.MeshConsentStore
@@ -39,6 +44,7 @@ import com.horizon.core.storage.outbox.OfflineQueueCoordinator
 import com.horizon.core.storage.outbox.SqlCipherOutboxStore
 import com.horizon.feature.lock.AuthController
 import com.horizon.feature.lock.AuthControllerOwner
+import com.horizon.feature.lock.AuthState
 import com.horizon.feature.lock.ColdStartKeyguardSnapshot
 import com.horizon.feature.onboarding.SetupOwner
 import com.horizon.feature.settings.SettingsOwner
@@ -46,12 +52,16 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.net.URI
 import java.util.concurrent.TimeUnit
 
+@Suppress("TooManyFunctions")
 class HorizonApp :
     Application(),
     AuthControllerOwner,
@@ -80,7 +90,7 @@ class HorizonApp :
      * Raw client used ONLY by [verifyConnection]: it probes candidate credentials that are
      * not in the vault yet, so the token is passed explicitly.
      */
-    private val setupProbeClient = GatewayClient(JdkGatewayTransport())
+    private val setupProbeClient by lazy { GatewayClient(gatewayTransport) }
 
     /**
      * Steady-state authenticated pipeline. Every request is stamped with the vault-backed
@@ -100,7 +110,65 @@ class HorizonApp :
         )
     }
 
-    private val gatewayTransport = JdkGatewayTransport()
+    private val gatewayConnection by lazy { GatewayConnection(this) }
+    private val gatewayTransport by lazy { JdkGatewayTransport(openConnection = gatewayConnection::open) }
+
+    internal val seamChat = MutableStateFlow<String?>(null)
+    internal val playground = MutableStateFlow<JSONObject?>(null)
+    private val seamPreferences by lazy { getSharedPreferences("internal_navigation", MODE_PRIVATE) }
+
+    internal fun chatController(scope: CoroutineScope): ChatController? {
+        val bearer = sessionController.bearerOrNull()
+        val baseUrl = pairedBaseUrl()
+        if (baseUrl == null || bearer == null) return null
+        val gateway =
+            ChatGateway(baseUrl, gatewayConnection, {
+                bearer.takeIf { sessionController.bearerOrNull() == it && pairedBaseUrl() == baseUrl }
+            }) { rejected ->
+                if (sessionController.bearerOrNull() == rejected && pairedBaseUrl() == baseUrl) {
+                    sessionController.onUnauthorized()
+                }
+            }
+        return ChatController(gateway, ChatCache(this, baseUrl, bearer), scope)
+    }
+
+    internal suspend fun pairFromSeam(
+        baseUrl: String,
+        token: String,
+    ) = withContext(Dispatchers.IO) {
+        if (!BuildConfig.SEAM_ENABLED || authController.state.value != AuthState.UNLOCKED || token.isBlank()) {
+            return@withContext
+        }
+        runCatching {
+            val uri = URI(baseUrl)
+            val host = uri.host
+            val port = if (uri.port == -1) HTTPS_PORT else uri.port
+            require(uri.scheme == "https" && uri.userInfo == null && uri.query == null && uri.fragment == null)
+            require(host != null && uri.path in setOf("", "/"))
+            val target = HostValidator.validate("$host:$port") as? HostValidation.Valid ?: return@runCatching
+            if (setupProbeClient.probeHealth(target.baseUrl, token) !is ProbeOutcome.Connected) return@runCatching
+            if (authController.state.value == AuthState.UNLOCKED &&
+                sessionController.markPaired(StoredCredential(host, port, token))
+            ) {
+                seamPreferences.edit().putString("gateway", target.baseUrl).commit()
+                seamChat.value = target.baseUrl
+            }
+        }
+        Unit
+    }
+
+    internal fun showPlayground(payload: String) {
+        if (!BuildConfig.SEAM_ENABLED || payload.length > MAX_PLAYGROUND_PAYLOAD) return
+        if (authController.state.value == AuthState.UNLOCKED && sessionController.state.value == SessionState.PAIRED) {
+            playground.value = runCatching { JSONObject(payload) }.getOrNull()
+        }
+    }
+
+    internal fun isSeamChat(baseUrl: String?): Boolean {
+        val pairedUrl = pairedBaseUrl()
+        return BuildConfig.SEAM_ENABLED && pairedUrl != null && pairedUrl == baseUrl
+    }
+
     private val keystoreCipher by lazy { AndroidKeystoreCipher() }
 
     /** Persistent offline input queue (Step 3.2:2 / Batch B002, R-007). */
@@ -154,7 +222,12 @@ class HorizonApp :
         observeConnection()
         applicationScope.launch { sessionController.restore() }
         if (BuildConfig.SEAM_ENABLED) {
-            val filter = IntentFilter(SeamReceiver.ACTION_AUTH)
+            seamChat.value = seamPreferences.getString("gateway", null)
+            val filter =
+                IntentFilter(SeamReceiver.ACTION_AUTH).apply {
+                    addAction(SeamReceiver.ACTION_PAIR)
+                    addAction(SeamReceiver.ACTION_PLAYGROUND)
+                }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 registerReceiver(SeamReceiver(), filter, Context.RECEIVER_EXPORTED)
             } else {
@@ -238,6 +311,8 @@ class HorizonApp :
     }
 
     private companion object {
+        const val HTTPS_PORT = 443
+        const val MAX_PLAYGROUND_PAYLOAD = 128 * 1024
         const val NO_HOST_DETAIL = "No gateway address"
     }
 }

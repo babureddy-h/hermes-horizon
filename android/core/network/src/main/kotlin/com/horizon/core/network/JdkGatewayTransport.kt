@@ -12,6 +12,7 @@ import java.net.URL
 class JdkGatewayTransport(
     private val connectTimeoutMillis: Int = DEFAULT_CONNECT_TIMEOUT_MILLIS,
     private val readTimeoutMillis: Int = DEFAULT_READ_TIMEOUT_MILLIS,
+    private val openConnection: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection },
 ) : HttpTransport, PostTransport {
     override fun get(
         url: String,
@@ -30,7 +31,7 @@ class JdkGatewayTransport(
         method: String,
         body: String? = null,
     ): Int {
-        val connection = URL(url).openConnection() as HttpURLConnection
+        val connection = openConnection(URL(url))
         try {
             connection.requestMethod = method
             connection.connectTimeout = connectTimeoutMillis

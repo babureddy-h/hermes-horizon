@@ -26,7 +26,7 @@ class MainActivity : FragmentActivity() {
                 LockGate(
                     unlockedContent = {
                         val app = application as HorizonApp
-                        SessionHost(app.sessionController, app.connectionMonitor.status)
+                        SessionHost(app.sessionController, app.connectionMonitor.status, app)
                     },
                 )
             }
@@ -35,6 +35,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onPause() {
         super.onPause()
+        (application as HorizonApp).playground.value = null
         if (authController.state.value == AuthState.UNLOCKED) {
             authController.lock()
         }

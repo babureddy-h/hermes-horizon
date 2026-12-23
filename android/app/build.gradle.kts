@@ -84,3 +84,38 @@ dependencies {
     testImplementation(platform(libs.androidx.compose.bom))
     testImplementation(libs.androidx.compose.ui.test.junit4)
 }
+
+abstract class CopyLoopbackCertificate : DefaultTask() {
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val certificate: ConfigurableFileCollection
+
+    @get:OutputDirectory
+    abstract val outputDirectory: DirectoryProperty
+
+    @TaskAction
+    fun copyCertificate() {
+        val output = outputDirectory.file("gateway-loopback.pem").get().asFile
+        output.parentFile.mkdirs()
+        val input = certificate.singleFile
+        if (input.isFile) {
+            input.copyTo(output, overwrite = true)
+        } else {
+            output.delete()
+        }
+    }
+}
+
+androidComponents {
+    onVariants(selector().all()) { variant ->
+        if (variant.buildType == "internal" || variant.buildType == "debug") {
+            val variantName = variant.name.replaceFirstChar { it.uppercase() }
+            val copy =
+                tasks.register<CopyLoopbackCertificate>("copy${variantName}LoopbackCertificate") {
+                    certificate.from(rootProject.layout.projectDirectory.file("../gateway/certs/dev-cert.pem"))
+                    outputDirectory.set(layout.buildDirectory.dir("generated/loopback/${variant.name}"))
+                }
+            variant.sources.assets?.addGeneratedSourceDirectory(copy, CopyLoopbackCertificate::outputDirectory)
+        }
+    }
+}

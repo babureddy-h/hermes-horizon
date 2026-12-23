@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -23,6 +24,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.horizon.app.chat.ChatScreen
+import com.horizon.app.chat.PlaygroundScreen
 import com.horizon.core.network.ConnectionStatus
 import com.horizon.core.session.SessionController
 import com.horizon.core.session.SessionState
@@ -49,6 +52,7 @@ import kotlinx.coroutines.launch
 fun SessionHost(
     controller: SessionController,
     connectionStatus: StateFlow<ConnectionStatus>,
+    app: HorizonApp? = null,
 ) {
     val state by controller.state.collectAsStateWithLifecycle()
     when (state) {
@@ -63,7 +67,7 @@ fun SessionHost(
                     state = status.toLightState(),
                     modifier = Modifier.padding(ThemeRegistry.spacing.md.dp),
                 )
-                PairedHome(controller)
+                PairedHome(controller, app)
             }
         }
         SessionState.LOCKED_OUT -> UnlockedDestination { ReEntryScreen() }
@@ -126,12 +130,30 @@ private fun UnlockedDestination(content: @Composable () -> Unit) {
 /** Paired landing: shows the host and toggles between the home card and the host editor. */
 @Suppress("FunctionNaming", "ktlint:standard:function-naming")
 @Composable
-private fun PairedHome(controller: SessionController) {
+private fun PairedHome(
+    controller: SessionController,
+    app: HorizonApp?,
+) {
+    val scope = rememberCoroutineScope()
+    val seam = app?.seamChat?.collectAsStateWithLifecycle()?.value
+    val playground = app?.playground?.collectAsStateWithLifecycle()?.value
+    var chat by remember { mutableStateOf(app?.isSeamChat(seam) == true) }
+    LaunchedEffect(seam) {
+        if (app?.isSeamChat(seam) == true) chat = true
+    }
     var editing by remember { mutableStateOf(false) }
-    if (editing) {
+    val chatController =
+        remember(chat, seam, controller.knownHostOrNull(), controller.knownPort()) {
+            if (chat) app?.chatController(scope) else null
+        }
+    if (BuildConfig.SEAM_ENABLED && app != null && playground != null) {
+        UnlockedDestination { PlaygroundScreen(playground) { app.playground.value = null } }
+    } else if (chatController != null) {
+        UnlockedDestination { ChatScreen(chatController) { chat = false } }
+    } else if (editing) {
         HostEditScreen(onDone = { editing = false })
     } else {
-        PairedHomeBody(controller = controller, onEdit = { editing = true })
+        PairedHomeBody(controller = controller, onEdit = { editing = true }, onChat = app?.let { { chat = true } })
     }
 }
 
@@ -140,6 +162,7 @@ private fun PairedHome(controller: SessionController) {
 private fun PairedHomeBody(
     controller: SessionController,
     onEdit: () -> Unit,
+    onChat: (() -> Unit)?,
 ) {
     val scope = rememberCoroutineScope()
     Box(
@@ -175,6 +198,7 @@ private fun PairedHomeBody(
                     color = ThemeRegistry.palette.inkMuted,
                 )
                 Spacer(modifier = Modifier.height(ThemeRegistry.spacing.xl.dp))
+                onChat?.let { OpenChatButton(it) }
                 PrimaryButton(
                     label = EDIT_LABEL,
                     onClick = onEdit,
@@ -195,6 +219,17 @@ private fun PairedHomeBody(
             }
         }
     }
+}
+
+@Suppress("FunctionNaming", "ktlint:standard:function-naming")
+@Composable
+private fun OpenChatButton(onChat: () -> Unit) {
+    PrimaryButton(
+        label = "Chat",
+        onClick = onChat,
+        modifier = Modifier.fillMaxWidth().semantics { contentDescription = "horizon_open_chat" },
+    )
+    Spacer(modifier = Modifier.height(ThemeRegistry.spacing.sm.dp))
 }
 
 private const val PREPARING_TEXT = "Preparing…"
