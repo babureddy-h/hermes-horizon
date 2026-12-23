@@ -101,10 +101,7 @@ internal fun ChatSurface(
         if (title.isNotEmpty()) Text(title, style = MaterialTheme.typography.titleSmall)
         when {
             status == "submitting" -> Text("Sending…")
-            status != "open" -> {
-                val display = entry.optJSONObject("settlement")?.string("displayText").orEmpty()
-                Text(display.ifBlank { status })
-            }
+            status != "open" -> Text(settlementLabel(entry.optJSONObject("settlement"), status))
             kind == "plain_text" -> Text(props.string("text"))
             kind == "form" -> ChatForm(sid, props.optJSONArray("fields").objects(), submit)
             kind == "approval" -> Approval(sid, props.string("details"), deadline, submit)
@@ -112,6 +109,23 @@ internal fun ChatSurface(
             else -> Choice(sid, kind, props.optJSONArray(schemaKey.getValue(kind)).objects(), submit)
         }
     }
+}
+
+private fun settlementLabel(
+    settlement: JSONObject?,
+    status: String,
+): String {
+    val decisionLabel =
+        if (status == "settled") {
+            when (settlement?.optJSONObject("answer")?.string("decision")) {
+                "approve" -> "Approved"
+                "deny" -> "Denied"
+                else -> null
+            }
+        } else {
+            null
+        }
+    return decisionLabel ?: settlement?.string("displayText").orEmpty().ifBlank { status }
 }
 
 private val emailPattern = Regex("[^@\\s]+@[^@\\s]+\\.[^@\\s]+")
