@@ -29,7 +29,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.horizon.ui.ThemeRegistry
 import org.json.JSONObject
@@ -185,7 +184,7 @@ private fun SecretCard(
     Column(verticalArrangement = Arrangement.spacedBy(ThemeRegistry.spacing.xs.dp)) {
         Text(prompt.title, style = MaterialTheme.typography.titleSmall)
         if (prompt.description.isNotEmpty()) Text(prompt.description)
-        ChatField(value, { value = it }, "${tag}_field", "Secret", keyboard = KeyboardType.Password)
+        SecretField("${tag}_field") { value = it }
         Row(horizontalArrangement = Arrangement.spacedBy(ThemeRegistry.spacing.sm.dp)) {
             ChatAction("Submit", "${tag}_submit") { if (value.isNotBlank()) complete(value) }
             ChatAction("Dismiss", "${tag}_dismiss") { complete(null) }

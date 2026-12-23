@@ -25,8 +25,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.horizon.ui.ThemeRegistry
 
@@ -50,12 +48,6 @@ internal fun ChatField(
             modifier = Modifier.chatTag(tag),
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = keyboard, autoCorrectEnabled = false),
-            visualTransformation =
-                if (keyboard == KeyboardType.Password) {
-                    PasswordVisualTransformation()
-                } else {
-                    VisualTransformation.None
-                },
             textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.onSurface),
             cursorBrush = SolidColor(colors.primary),
             decorationBox = { field ->
