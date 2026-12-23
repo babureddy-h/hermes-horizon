@@ -61,7 +61,7 @@ private class SecretEditText(context: Context) : EditText(context) {
         setPadding(0, 0, 0, 0)
         setSingleLine(true)
         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-        transformationMethod = HiddenPassword
+        transformationMethod = FullyMaskedTransformation
         imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or EditorInfo.IME_FLAG_NO_EXTRACT_UI
         isSaveEnabled = false
         importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
@@ -78,7 +78,7 @@ private class SecretEditText(context: Context) : EditText(context) {
 
 private const val PASSWORD_MASK = '•'
 
-private object HiddenPassword : PasswordTransformationMethod() {
+private object FullyMaskedTransformation : PasswordTransformationMethod() {
     override fun getTransformation(
         source: CharSequence,
         view: View,
