@@ -8,7 +8,9 @@ import math
 import os
 from collections import defaultdict
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from datetime import datetime, timezone
+from hashlib import sha256
 from pathlib import Path
 from time import time
 from uuid import uuid4
@@ -100,6 +102,13 @@ def envelope(cid: str, turn: dict, kind: str, payload: dict) -> dict:
     return event
 
 
+@dataclass
+class SecretChallenge:
+    event: dict
+    deadline: float
+    subscribers: set[asyncio.Queue]
+
+
 class Chat:
     def __init__(self) -> None:
         directory = path_setting("HORIZON_GATEWAY_STATE_DIR")
@@ -107,11 +116,13 @@ class Chat:
         self.fixture = json.loads(fixture_path.read_text(encoding="utf-8")) if fixture_path else {
             "conversations": [{"conversationId": "conv-1", "title": "Main"}],
         }
+        self.secret_ttl = seconds("HORIZON_SECRET_TTL_SECONDS", 300)
         self.approval_ttl = seconds("HORIZON_APPROVAL_TTL_SECONDS", 900)
         self.heartbeat = seconds("HORIZON_SSE_HEARTBEAT_SECONDS", 15, float)
         self.store = ChatStore(directory, path_setting("HORIZON_AGENT_EFFECTS"))
         self.workers: dict[str, asyncio.Task] = {}
         self.subscribers: dict[str, set[asyncio.Queue]] = defaultdict(set)
+        self.secrets: dict[tuple[str, str], SecretChallenge] = {}
         self.store.flush_effects()
         for record in self.fixture.get("conversations", []):
             cid = record["conversationId"]
@@ -242,7 +253,39 @@ class Chat:
             turn.pop("echo", None)
             turn.pop("plan", None)
         turn["step"] += 1
-        self.commit(state, envelope(state["conversationId"], turn, kind, payload))
+        cid = state["conversationId"]
+        data = envelope(cid, turn, kind, payload)
+        if kind == "secret_prompt":
+            self.commit(state)
+            self.open_secret(cid, data)
+        else:
+            self.commit(state, data)
+
+    def open_secret(self, cid: str, event: dict) -> None:
+        key = cid, event["promptId"]
+        if key in self.secrets:
+            self.close_secret(key, "abandoned")
+        self.secrets[key] = SecretChallenge(
+            event=event,
+            deadline=asyncio.get_running_loop().time() + self.secret_ttl,
+            subscribers=set(self.subscribers.get(cid, ())),
+        )
+        self.publish(cid, None, event)
+
+    def close_secret(self, key: tuple[str, str], reason: str) -> None:
+        challenge = self.secrets.pop(key, None)
+        if challenge is None:
+            return
+        cid, pid = key
+        self.publish(cid, None, envelope(cid, challenge.event, "secret_prompt_closed", {
+            "promptId": pid, "surfaceId": challenge.event["surfaceId"], "reason": reason,
+        }))
+
+    def expire_secrets(self) -> None:
+        current = asyncio.get_running_loop().time()
+        for key, challenge in list(self.secrets.items()):
+            if current >= challenge.deadline:
+                self.close_secret(key, "abandoned")
 
     def commit_surface(self, state: dict, turn: dict, surface: dict) -> None:
         sid = surface["surfaceId"]
@@ -321,6 +364,7 @@ class Chat:
 
     async def sweep(self) -> None:
         while True:
+            self.expire_secrets()
             for state in self.store.conversations():
                 self.expire_approvals(state)
             await asyncio.sleep(0.25)
@@ -346,6 +390,11 @@ class Chat:
                 subscribers.discard(queue)
                 if not subscribers:
                     del self.subscribers[cid]
+                for key, challenge in list(self.secrets.items()):
+                    if queue in challenge.subscribers:
+                        challenge.subscribers.remove(queue)
+                        if not challenge.subscribers:
+                            self.close_secret(key, "session_ended")
 
         return StreamingResponse(
             records(), media_type="text/event-stream",
@@ -500,3 +549,34 @@ async def prompt_response(request: Request, cid: str, pid: str) -> dict:
     if errors:
         fail(400, "invalid_answer", fieldErrors=errors)
     return chat.resolve(state, prompt, answer, display, body)
+
+
+@router.post("/{cid}/secret-prompts/{pid}/response")
+async def secret_response(request: Request, cid: str, pid: str) -> dict:
+    if request.url.scheme != "https":
+        fail(403, "https_required")
+    body = await read_object(request)
+    chat = request.app.state.chat
+    key = cid, pid
+    chat.expire_secrets()
+    if key not in chat.secrets:
+        fail(410, "challenge_unavailable")
+    errors = {
+        field: "Expected nonempty text"
+        for field in ("clientMsgId", "value") if not nonblank(body.get(field))
+    }
+    if body.keys() - {"clientMsgId", "value"}:
+        errors["body"] = "Unexpected fields"
+    if errors:
+        fail(400, "bad_request", fieldErrors=errors)
+    digest = sha256(body["value"].encode("utf-8")).hexdigest()
+    chat.close_secret(key, "submitted")
+    chat.store.record_effect({
+        "effect": "secret_received", "conversationId": cid, "promptId": pid, "sha256": digest,
+    })
+    return {"promptId": pid, "status": "accepted"}
+
+
+@router.delete("/{cid}/secret-prompts/{pid}", status_code=204)
+async def dismiss_secret(request: Request, cid: str, pid: str) -> None:
+    request.app.state.chat.close_secret((cid, pid), "dismissed")
