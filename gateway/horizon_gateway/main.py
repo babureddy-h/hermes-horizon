@@ -1,4 +1,4 @@
-"""Private FastAPI gateway stub over HTTPS (defaults to 127.0.0.1:8643): public /healthz, bearer-guarded /v1."""
+"""Private FastAPI gateway over HTTPS (defaults to 127.0.0.1:8643): public /healthz, bearer-guarded /v1."""
 
 from __future__ import annotations
 
@@ -11,6 +11,8 @@ from fastapi.responses import JSONResponse
 
 from horizon_gateway.auth_policy import expected_token, extract_bearer, is_authorized
 from horizon_gateway.bind_policy import resolve_bind_host
+from horizon_gateway.chat import lifespan, router
+from horizon_gateway.chat_store import append_request
 
 GATEWAY_DIR = Path(__file__).resolve().parent.parent
 # Mesh access defaults OFF. Enabling requires the owner's recorded device consent
@@ -24,7 +26,10 @@ PORT = int(os.environ.get("HORIZON_GATEWAY_PORT", "8643"))
 CERT_PATH = os.environ.get("HORIZON_GATEWAY_CERT", "certs/dev-cert.pem")
 KEY_PATH = os.environ.get("HORIZON_GATEWAY_KEY", "certs/dev-key.pem")
 
-app = FastAPI(title="Horizon Gateway", docs_url=None, redoc_url=None, openapi_url=None)
+app = FastAPI(
+    title="Horizon Gateway", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan
+)
+app.include_router(router)
 V1_PREFIX = "/v1"
 
 
@@ -39,7 +44,13 @@ async def require_bearer_for_v1(request: Request, call_next):  # type: ignore[no
                 status_code=401,
                 headers={"WWW-Authenticate": "Bearer"},
             )
-    return await call_next(request)
+    response = await call_next(request)
+    chat = getattr(request.app.state, "chat", None)
+    if chat is not None and chat.store.directory is not None:
+        append_request(chat.store.directory / "requests.jsonl", {
+            "method": request.method, "path": request.url.path, "status": response.status_code,
+        })
+    return response
 
 
 @app.get("/healthz")
