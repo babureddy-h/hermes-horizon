@@ -6,10 +6,13 @@ import os
 from pathlib import Path
 
 import uvicorn
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 
-from horizon_gateway.auth_policy import expected_token, extract_bearer, is_authorized
+from horizon_gateway.access_routes import (
+    ABSENT_RECOVERY_PATHS, PUBLIC_POSTS, router as access_router, store,
+)
+from horizon_gateway.auth_policy import extract_bearer
 from horizon_gateway.bind_policy import resolve_bind_host
 from horizon_gateway.chat import lifespan, router
 from horizon_gateway.chat_store import append_request
@@ -30,20 +33,25 @@ app = FastAPI(
     title="Horizon Gateway", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan
 )
 app.include_router(router)
+app.include_router(access_router)
 V1_PREFIX = "/v1"
 
 
 @app.middleware("http")
 async def require_bearer_for_v1(request: Request, call_next):  # type: ignore[no-untyped-def]
-    """Guard every /v1 path; fails closed when HORIZON_GATEWAY_BEARER is unset."""
-    if request.url.path.startswith(V1_PREFIX):
-        provided = extract_bearer(request.headers.get("authorization"))
-        if not is_authorized(provided, expected_token()):
-            return JSONResponse(
-                {"detail": "unauthorized"},
-                status_code=401,
-                headers={"WWW-Authenticate": "Bearer"},
-            )
+    """Require a live device identity on protected v1 paths."""
+    path = request.url.path
+    authorization = request.headers.get("authorization")
+    public_post = request.method == "POST" and path in PUBLIC_POSTS
+    if path.startswith(V1_PREFIX) and not (
+        authorization is None and (public_post or path in ABSENT_RECOVERY_PATHS)
+    ):
+        try:
+            token = extract_bearer(authorization)
+            request.state.identity = store(request).authenticate(token)
+            request.state.token = token
+        except HTTPException as exc:
+            return JSONResponse({"detail": exc.detail}, exc.status_code, headers=exc.headers)
     response = await call_next(request)
     chat = getattr(request.app.state, "chat", None)
     if chat is not None and chat.store.directory is not None:
@@ -81,6 +89,7 @@ if __name__ == "__main__":
         app,
         host=HOST,
         port=PORT,
+        proxy_headers=False,
         ssl_certfile=_resolve_gateway_path(CERT_PATH),
         ssl_keyfile=_resolve_gateway_path(KEY_PATH),
     )

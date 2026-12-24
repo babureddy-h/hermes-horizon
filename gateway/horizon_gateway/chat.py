@@ -19,6 +19,7 @@ from fastapi import APIRouter, FastAPI, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
 from horizon_gateway.chat_store import ChatStore
+from horizon_gateway.identity import IdentityStore, error
 from horizon_gateway.prompt_answers import supports_prompt, validate_answer
 
 router = APIRouter(prefix="/v1/conversations")
@@ -136,12 +137,12 @@ class Chat:
         self.store.flush_effects()
         for record in self.fixture.get("conversations", []):
             cid = record["conversationId"]
-            if self.store.get(cid) is None:
-                self.create(cid, record.get("title", "Main"))
+            if record.get("personId") and self.store.get(cid) is None:
+                self.create(cid, record.get("title", "Main"), record["personId"])
 
-    def create(self, cid: str, title: str) -> dict:
+    def create(self, cid: str, title: str, person_id: str) -> dict:
         state = {
-            "conversationId": cid, "title": title, "updatedAt": now(),
+            "conversationId": cid, "title": title, "updatedAt": now(), "personId": person_id,
             "entries": {}, "prompts": {}, "turns": {}, "receipts": {},
         }
         self.store.save(state)
@@ -153,7 +154,18 @@ class Chat:
             fail(404, "not_found")
         return state
 
+    def scoped(self, cid: str, request: Request) -> dict:
+        identity = request.app.state.identity_store.authenticate(request.state.token)
+        state = self.get(cid)
+        if state.get("personId") != identity["personId"]:
+            fail(404, "not_found")
+        return state
+
     def publish(self, cid: str, cursor: int | None, event: dict) -> None:
+        state = self.store.get(cid)
+        if state is not None:
+            event = event | {"personId": state.get("personId"),
+                             "payload": event["payload"] | {"personId": state.get("personId")}}
         for queue in self.subscribers.get(cid, ()):
             if queue.full():
                 # Disconnect slow consumers so they can catch up from the journal.
@@ -165,6 +177,9 @@ class Chat:
 
     def commit(self, state: dict, event: dict | None = None, effects: tuple = ()) -> None:
         state["updatedAt"] = now()
+        if event is not None:
+            event = event | {"personId": state.get("personId"),
+                             "payload": event["payload"] | {"personId": state.get("personId")}}
         cursor = self.store.save(state, event=event, effects=effects)
         if event is not None:
             self.publish(state["conversationId"], cursor, event)
@@ -253,7 +268,13 @@ class Chat:
             })
             entry["text"] += payload["text"]
         elif kind == "surface_commit":
-            self.commit_surface(state, turn, payload["surface"])
+            surface = payload["surface"]
+            config = self.fixture.get("prompts", {}).get(surface.get("promptId"), {})
+            restricted = config.get("ownerOnly") is True or config.get("actionClass") in {
+                "money", "egress", "security",
+            }
+            payload["surface"] = surface = surface | {"ownerOnly": restricted}
+            self.commit_surface(state, turn, surface)
         elif kind == "prompt_resolved":
             prompt = state["prompts"].get(payload["promptId"])
             if prompt and prompt["revision"] == payload["revision"] and prompt["status"] == "open":
@@ -328,6 +349,7 @@ class Chat:
             state["entries"][old_prompt["surfaceId"]]["status"] = "superseded"
         prompt = {
             "promptId": pid, "surfaceId": sid, "kind": kind,
+            "personId": state.get("personId"), "ownerOnly": surface.get("ownerOnly", False),
             "revision": revision, "status": "open", "settlement": None,
             "turnId": turn["turnId"], "expiresAt": time() + self.approval_ttl if kind == "approval" else None,
         }
@@ -389,22 +411,31 @@ class Chat:
                 self.expire_approvals(state)
             await asyncio.sleep(0.25)
 
-    def stream(self, cid: str, cursor: int) -> StreamingResponse:
+    def stream(self, cid: str, cursor: int, identity_store: IdentityStore, token: str) -> StreamingResponse:
         async def records():
             queue: asyncio.Queue = asyncio.Queue(maxsize=256)
             self.subscribers[cid].add(queue)
             try:
                 for item in self.store.events_after(cid, cursor):
+                    identity_store.authenticate(token)
                     yield frame(*item)
+                loop = asyncio.get_running_loop()
+                heartbeat_at = loop.time() + self.heartbeat
                 while True:
                     try:
-                        item = await asyncio.wait_for(queue.get(), self.heartbeat)
+                        item = await asyncio.wait_for(queue.get(), min(self.heartbeat, 0.25))
                     except TimeoutError:
-                        yield ":hb\n\n"
+                        identity_store.authenticate(token)
+                        if loop.time() >= heartbeat_at:
+                            yield ":hb\n\n"
+                            heartbeat_at = loop.time() + self.heartbeat
                         continue
                     if item is None:
                         return
+                    identity_store.authenticate(token)
                     yield frame(*item)
+            except HTTPException:
+                return
             finally:
                 subscribers = self.subscribers[cid]
                 subscribers.discard(queue)
@@ -429,6 +460,7 @@ def frame(cursor: int | None, event: dict) -> str:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    app.state.identity_store = IdentityStore.from_env()
     chat = app.state.chat = Chat()
     for state in chat.store.conversations():
         if any(turn["state"] == "active" for turn in state["turns"].values()):
@@ -442,18 +474,20 @@ async def lifespan(app: FastAPI):
             task.cancel()
         await asyncio.gather(expiry, *chat.workers.values(), return_exceptions=True)
         chat.store.db.close()
+        app.state.identity_store = None
 
 
 def summarize(state: dict) -> dict:
     return {key: state[key] for key in ("conversationId", "title", "updatedAt")} | {
-        "pendingCount": pending_count(state),
+        "pendingCount": pending_count(state), "personId": state.get("personId"),
     }
 
 
 @router.get("")
 async def conversations(request: Request) -> dict:
     chat = request.app.state.chat
-    states = chat.store.conversations()
+    person_id = request.state.identity["personId"]
+    states = [state for state in chat.store.conversations() if state.get("personId") == person_id]
     for state in states:
         chat.expire_approvals(state)
     return {"conversations": [summarize(state) for state in states]}
@@ -470,15 +504,19 @@ async def create_conversation(request: Request) -> dict:
     if invalid:
         fail(400, "bad_request", fieldErrors=invalid)
     chat = request.app.state.chat
-    if chat.store.get(cid) is not None:
+    person_id = request.app.state.identity_store.authenticate(request.state.token)["personId"]
+    existing = chat.store.get(cid)
+    if existing is not None:
+        if existing.get("personId") != person_id:
+            fail(404, "not_found")
         fail(409, "conversation_conflict")
-    return summarize(chat.create(cid, title))
+    return summarize(chat.create(cid, title, person_id))
 
 
 @router.get("/{cid}")
 async def snapshot(request: Request, cid: str) -> dict:
     chat = request.app.state.chat
-    state = chat.get(cid)
+    state = chat.scoped(cid, request)
     chat.expire_approvals(state)
     return summarize(state) | {
         "entries": list(state["entries"].values()),
@@ -496,7 +534,7 @@ async def message(request: Request, cid: str) -> dict:
     body = await read_object(request)
     key = idempotency_key(request, body)
     chat = request.app.state.chat
-    state = chat.get(cid)
+    state = chat.scoped(cid, request)
     previous = replay(state, key, "message", body)
     if previous is not None:
         chat.store.flush_effects()
@@ -529,14 +567,14 @@ async def message(request: Request, cid: str) -> dict:
 @router.get("/{cid}/events")
 async def events(request: Request, cid: str, after: str | None = None) -> StreamingResponse:
     chat = request.app.state.chat
-    chat.get(cid)
+    chat.scoped(cid, request)
     reference = request.headers.get("Last-Event-ID", "") if after is None else after
     if not reference:
-        return chat.stream(cid, 0)
+        return chat.stream(cid, 0, request.app.state.identity_store, request.state.token)
     if reference.isascii() and reference.isdecimal() and len(reference) <= 19:
         cursor = int(reference)
         if cursor <= 2**63 - 1 and chat.store.has_cursor(cid, cursor):
-            return chat.stream(cid, cursor)
+            return chat.stream(cid, cursor, request.app.state.identity_store, request.state.token)
     fail(409, "unknown_cursor", resyncRequired=True)
 
 
@@ -545,7 +583,7 @@ async def prompt_response(request: Request, cid: str, pid: str) -> dict:
     body = await read_object(request, "invalid_answer")
     key = idempotency_key(request, body)
     chat = request.app.state.chat
-    state = chat.get(cid)
+    state = chat.scoped(cid, request)
     previous = replay(state, key, f"prompt:{pid}", body)
     if previous is not None:
         chat.store.flush_effects()
@@ -574,6 +612,9 @@ async def prompt_response(request: Request, cid: str, pid: str) -> dict:
     answer, display, errors = validate_answer(prompt["kind"], props, body.get("answer"))
     if errors:
         fail(400, "invalid_answer", fieldErrors=errors)
+    if (request.state.identity["role"] != "OWNER" and prompt.get("ownerOnly")
+            and answer.get("decision") == "approve"):
+        raise error(403, "owner_only")
     return chat.resolve(state, prompt, answer, display, body)
 
 
@@ -583,6 +624,7 @@ async def secret_response(request: Request, cid: str, pid: str) -> dict:
         fail(403, "https_required")
     body = await read_object(request)
     chat = request.app.state.chat
+    chat.scoped(cid, request)
     key = cid, pid
     chat.expire_secrets()
     if key not in chat.secrets:
@@ -605,4 +647,6 @@ async def secret_response(request: Request, cid: str, pid: str) -> dict:
 
 @router.delete("/{cid}/secret-prompts/{pid}", status_code=204)
 async def dismiss_secret(request: Request, cid: str, pid: str) -> None:
-    request.app.state.chat.close_secret((cid, pid), "dismissed")
+    chat = request.app.state.chat
+    chat.scoped(cid, request)
+    chat.close_secret((cid, pid), "dismissed")
