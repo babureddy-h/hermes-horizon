@@ -30,12 +30,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.unit.dp
+import com.horizon.app.GatewayIdentity
 import com.horizon.ui.ThemeRegistry
 import org.json.JSONObject
 
 @Composable
 internal fun ChatScreen(
     controller: ChatController,
+    identity: GatewayIdentity?,
     onBack: () -> Unit,
 ) {
     BackHandler(onBack = onBack)
@@ -58,8 +60,14 @@ internal fun ChatScreen(
                 Text("Streaming…", Modifier.chatTag("horizon_chat_streaming"))
             }
         }
+        if (identity != null) {
+            Text(
+                if (identity.role == "OWNER") "Owner" else "Secondary",
+                Modifier.chatTag("horizon_identity_${identity.personId} horizon_role_${identity.role.lowercase()}"),
+            )
+        }
         ConversationList(controller)
-        ChatThread(controller, Modifier.weight(1f))
+        ChatThread(controller, identity?.role != "OWNER", Modifier.weight(1f))
         Composer(controller)
     }
 }
@@ -67,6 +75,7 @@ internal fun ChatScreen(
 @Composable
 private fun ChatThread(
     controller: ChatController,
+    restrictOwnerActions: Boolean,
     modifier: Modifier,
 ) {
     val cid = controller.selected
@@ -85,17 +94,7 @@ private fun ChatThread(
                 if (entry.string("kind") == "message") {
                     Text(entry.string("text"), Modifier.fillMaxWidth().chatTag("horizon_message_$id"))
                 } else {
-                    val pid = entry.optJSONObject("surface")?.string("promptId")
-                    val prompt =
-                        current.prompts.firstOrNull {
-                            it.string("promptId") == pid && it.optInt("revision") == entry.optInt("revision")
-                        }
-                    ChatSurface(
-                        entry,
-                        prompt?.optDouble("expiresAt", 0.0) ?: 0.0,
-                        pid != null && controller.submitting(pid),
-                        controller::answer,
-                    )
+                    RenderChatSurface(controller, entry, restrictOwnerActions)
                 }
             }
         }
@@ -105,6 +104,31 @@ private fun ChatThread(
         controller.failures[cid]?.let {
             Text(it, Modifier.chatTag("horizon_submission_failed"), color = MaterialTheme.colorScheme.error)
         }
+    }
+}
+
+@Composable
+private fun RenderChatSurface(
+    controller: ChatController,
+    entry: JSONObject,
+    restrictOwnerActions: Boolean,
+) {
+    val surface = entry.optJSONObject("surface") ?: return
+    if (restrictOwnerActions && surface.string("componentType") == "approval" && surface.optBoolean("ownerOnly")) {
+        val surfaceId = surface.string("surfaceId")
+        Text("Owner-only action", Modifier.fillMaxWidth().chatTag("horizon_restricted_$surfaceId"))
+    } else {
+        val promptId = surface.string("promptId")
+        val prompt =
+            controller.current.prompts.firstOrNull {
+                it.string("promptId") == promptId && it.optInt("revision") == entry.optInt("revision")
+            }
+        ChatSurface(
+            entry,
+            prompt?.optDouble("expiresAt", 0.0) ?: 0.0,
+            promptId.isNotEmpty() && controller.submitting(promptId),
+            controller::answer,
+        )
     }
 }
 

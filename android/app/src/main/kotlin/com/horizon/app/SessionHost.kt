@@ -55,6 +55,11 @@ fun SessionHost(
     app: HorizonApp? = null,
 ) {
     val state by controller.state.collectAsStateWithLifecycle()
+    val rejection = app?.accessRejection?.collectAsStateWithLifecycle()?.value
+    if (rejection != null) {
+        UnlockedDestination { AccessLockout(rejection) }
+        return
+    }
     when (state) {
         SessionState.UNKNOWN -> StatusPlaceholder(text = PREPARING_TEXT, tag = DESC_PREPARING)
         SessionState.UNPAIRED -> UnlockedDestination { SetupScreen() }
@@ -71,6 +76,24 @@ fun SessionHost(
             }
         }
         SessionState.LOCKED_OUT -> UnlockedDestination { ReEntryScreen() }
+    }
+}
+
+@Suppress("FunctionNaming", "ktlint:standard:function-naming")
+@Composable
+private fun AccessLockout(message: String) {
+    var reenter by remember { mutableStateOf(false) }
+    if (reenter) {
+        ReEntryScreen()
+    } else {
+        Column(
+            Modifier.fillMaxSize().padding(ThemeRegistry.lockScreenPadding)
+                .semantics { contentDescription = "horizon_access_revoked" },
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Text(message, style = ThemeRegistry.typography.bodyLarge)
+            PrimaryButton(label = "Enter new device token", onClick = { reenter = true })
+        }
     }
 }
 
@@ -136,7 +159,9 @@ private fun PairedHome(
 ) {
     val scope = rememberCoroutineScope()
     val seam = app?.seamChat?.collectAsStateWithLifecycle()?.value
+    val identity = app?.identity?.collectAsStateWithLifecycle()?.value
     val playground = app?.playground?.collectAsStateWithLifecycle()?.value
+    val isOwner = identity?.role == "OWNER"
     var chat by remember { mutableStateOf(app?.isSeamChat(seam) == true) }
     LaunchedEffect(seam) {
         if (app?.isSeamChat(seam) == true) chat = true
@@ -146,12 +171,12 @@ private fun PairedHome(
         remember(chat, seam, controller.knownHostOrNull(), controller.knownPort()) {
             if (chat) app?.chatController(scope) else null
         }
-    if (BuildConfig.SEAM_ENABLED && app != null && playground != null) {
-        UnlockedDestination { PlaygroundScreen(playground) { app.playground.value = null } }
+    if (BuildConfig.SEAM_ENABLED && isOwner && playground != null) {
+        UnlockedDestination { PlaygroundScreen(playground) { app?.playground?.value = null } }
     } else if (chatController != null) {
-        UnlockedDestination { ChatScreen(chatController) { chat = false } }
+        UnlockedDestination { ChatScreen(chatController, identity) { chat = false } }
     } else if (editing) {
-        HostEditScreen(onDone = { editing = false })
+        HostEditScreen(onDone = { editing = false }, showMeshConsent = isOwner)
     } else {
         PairedHomeBody(controller = controller, onEdit = { editing = true }, onChat = app?.let { { chat = true } })
     }

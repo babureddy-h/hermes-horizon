@@ -2,23 +2,30 @@
 
 1. Install deps: `.venv/bin/pip install -r gateway/requirements.txt`
 2. Generate dev TLS cert: `bash scripts/gen-dev-cert.sh`
-3. Run HTTPS server (`127.0.0.1:8643`): `PYTHONPATH=gateway .venv/bin/python -m horizon_gateway.main`
-4. Verify healthz: `curl -sk https://127.0.0.1:8643/healthz`
+3. Export `HORIZON_GATEWAY_STATE_DIR` as a private, persistent directory on the Mac.
+4. Start HTTPS on `127.0.0.1:8643` with `PYTHONPATH=gateway .venv/bin/python -m horizon_gateway.main`.
+5. Start People & Access with `PYTHONPATH=gateway .venv/bin/python -m horizon_gateway.access_panel --port 8644`, using the same state settings.
+6. Open `http://127.0.0.1:8644/panel/` on the Mac. Generate an owner pairing challenge there and redeem it from the Mac at `POST /v1/pairing/owner-physical` with `challengeId`, `code`, and `deviceName`. Enter the returned device token in the Android setup screen.
 
-## Bearer authentication (`/v1`)
+## Device access
 
-Every path under `/v1` requires `Authorization: Bearer <token>`; `/healthz` stays public.
-The expected token is read **only** from the `HORIZON_GATEWAY_BEARER` environment variable
-(set it in your shell before starting the gateway; no default is shipped). If it is unset
-or empty the gateway fails closed and denies every `/v1` request.
+`/healthz` is public. Invite redemption and physical owner pairing accept their
+respective codes. Other gateway operations under `/v1` require a valid device bearer.
+`HORIZON_GATEWAY_BEARER` has been retired.
 
-A missing or wrong token gets `401 {"detail": "unauthorized"}` with `WWW-Authenticate: Bearer`.
-The app treats any 401 as a lockout and asks the user to re-enter or clear credentials.
-The token is never logged or echoed in responses.
+Create and revoke secondary invites, revoke devices or people, and review the audit
+log in the local panel. The kill switch in the panel or `POST /v1/admin/kill-switch`
+with an owner bearer locks out every device. Generate a fresh physical pairing
+challenge at the Mac to recover access.
 
-Authenticated probe: `curl -sk -H "Authorization: Bearer $HORIZON_GATEWAY_BEARER" https://127.0.0.1:8643/v1/health`
+The identity database defaults to `identity.db` in the state directory
+(`HORIZON_IDENTITY_DB` overrides it). The history encryption key defaults to a
+private sibling file named after the state directory with a `.chat.key` suffix
+(`HORIZON_CHAT_KEY_FILE` overrides it). Retain the key with any backup of the
+conversation database. Legacy conversation records without person ownership
+remain encrypted on disk and are inaccessible through the identity-scoped API.
 
-Tests: `.venv/bin/python -m pytest gateway/unit_tests -q`
+Run gateway checks with `.venv/bin/python -m pytest gateway/unit_tests -q`.
 
 ## Remote mesh access (default OFF)
 

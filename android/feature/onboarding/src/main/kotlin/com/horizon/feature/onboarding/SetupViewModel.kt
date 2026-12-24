@@ -88,7 +88,7 @@ class SetupViewModel(
         viewModelScope.launch {
             val saved =
                 withContext(ioDispatcher) {
-                    owner.sessionController.markPaired(StoredCredential(valid.host, valid.port, valid.token))
+                    owner.saveCredential(StoredCredential(valid.host, valid.port, valid.token))
                 }
             // On success the app router leaves this screen; only failure needs UI feedback.
             mutableState.update {
@@ -104,7 +104,7 @@ class SetupViewModel(
         const val STATUS_UNEXPECTED = "Your Mac answered, but not as expected."
         const val STATUS_UNREACHABLE = "Couldn't reach your Mac."
         const val STATUS_HALTED = "Session locked — re-enter your credentials."
-        const val SAVE_FAILED = "Couldn't store the credentials securely. Try again."
+        const val SAVE_FAILED = "Couldn't verify or save this device token. Check the gateway address and try again."
         private const val UNREACHABLE_DETAIL = "Probe failed"
 
         fun describe(outcome: ProbeOutcome): String =

@@ -146,7 +146,7 @@ internal data class Conversation(
             Conversation(
                 entries = snapshot.optJSONArray("entries").objects(),
                 turns =
-                    snapshot.optJSONArray("activeTurns").objects()
+                    (snapshot.optJSONArray("activeTurns").objects() + snapshot.optJSONArray("finishedTurns").objects())
                         .associate { it.string("turnId") to it.string("state") },
                 cursor = snapshot.opt("eventWatermark")?.takeUnless { it == JSONObject.NULL }?.toString(),
                 prompts = snapshot.optJSONArray("promptStates").objects(),

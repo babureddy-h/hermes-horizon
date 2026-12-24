@@ -88,16 +88,7 @@ internal class ChatController(
                 while (true) {
                     try {
                         if (snapshot) {
-                            refreshList()
-                            val active =
-                                if (conversations.any { it.string("conversationId") == selected }) {
-                                    selected
-                                } else {
-                                    conversations.firstOrNull()?.string("conversationId") ?: selected
-                                }
-                            selected = active
-                            history = history + (active to Conversation.from(gateway.request(conversationPath(active))))
-                            persist()
+                            loadActiveConversation()
                         }
                         snapshot = false
                         val active = selected
@@ -169,6 +160,29 @@ internal class ChatController(
         }
         if (type in setOf("turn_complete", "turn_error", "surface_commit", "prompt_resolved")) refreshList()
         persist()
+    }
+
+    private suspend fun loadActiveConversation() {
+        refreshList()
+        if (conversations.isEmpty()) createFirstConversation()
+        val active =
+            selected.takeIf { id -> conversations.any { it.string("conversationId") == id } }
+                ?: conversations.firstOrNull()?.string("conversationId") ?: selected
+        selected = active
+        history = history + (active to Conversation.from(gateway.request(conversationPath(active))))
+        persist()
+    }
+
+    private suspend fun createFirstConversation() {
+        val path = "/v1/conversations"
+        try {
+            gateway.request(path, "POST", json("conversationId" to "conv-1", "title" to "Main"))
+        } catch (error: GatewayStatus) {
+            if (error.code !in setOf(HttpURLConnection.HTTP_NOT_FOUND, HttpURLConnection.HTTP_CONFLICT)) throw error
+            refreshList()
+            if (conversations.isEmpty()) gateway.request(path, "POST", json("title" to "Main"))
+        }
+        refreshList()
     }
 
     private suspend fun refreshList() {

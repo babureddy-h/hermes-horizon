@@ -41,6 +41,7 @@ import com.horizon.ui.ThemeRegistry
 @Composable
 fun HostEditScreen(
     onDone: () -> Unit,
+    showMeshConsent: Boolean = true,
     viewModel: HostEditViewModel = viewModel(factory = HostEditViewModel.Factory),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -50,7 +51,7 @@ fun HostEditScreen(
         onSave = viewModel::save,
         onTestConnection = viewModel::testConnection,
         onDone = onDone,
-        meshSection = { MeshConsentSection() },
+        meshSection = { if (showMeshConsent) MeshConsentSection() },
     )
 }
 

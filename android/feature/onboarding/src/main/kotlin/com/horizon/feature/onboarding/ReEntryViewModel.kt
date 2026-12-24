@@ -18,7 +18,8 @@ import kotlinx.coroutines.withContext
 /** State holder for [ReEntryScreen]; reuses [SetupUiState] (token excluded from toString). */
 class ReEntryViewModel(
     private val owner: SetupOwner,
-    private val coordinator: ReEntryCoordinator = ReEntryCoordinator(owner.sessionController),
+    private val coordinator: ReEntryCoordinator =
+        ReEntryCoordinator(owner.sessionController, saveCredential = owner::saveCredential),
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
     private val mutableState = MutableStateFlow(SetupUiState(host = coordinator.prefilledHost()).withValidation())

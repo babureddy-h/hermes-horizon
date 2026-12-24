@@ -13,6 +13,7 @@ class JdkGatewayTransport(
     private val connectTimeoutMillis: Int = DEFAULT_CONNECT_TIMEOUT_MILLIS,
     private val readTimeoutMillis: Int = DEFAULT_READ_TIMEOUT_MILLIS,
     private val openConnection: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection },
+    private val onUnauthorized: (HttpURLConnection, Map<String, String>) -> Unit = { _, _ -> },
 ) : HttpTransport, PostTransport {
     override fun get(
         url: String,
@@ -44,7 +45,9 @@ class JdkGatewayTransport(
                 connection.setFixedLengthStreamingMode(bytes.size)
                 connection.outputStream.use { it.write(bytes) }
             }
-            return connection.responseCode
+            val status = connection.responseCode
+            if (status == HttpURLConnection.HTTP_UNAUTHORIZED) onUnauthorized(connection, headers)
+            return status
         } finally {
             connection.disconnect()
         }
