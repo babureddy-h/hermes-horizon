@@ -167,7 +167,7 @@ class Chat:
         return state
 
     def scoped(self, cid: str, request: Request) -> dict:
-        identity = request.app.state.identity_store.authenticate(request.state.token)
+        identity = request.app.state.identity_store.authenticate(request.state.credential)
         state = self.get(cid)
         if state.get("personId") != identity["personId"]:
             fail(404, "not_found")
@@ -514,7 +514,7 @@ async def create_conversation(request: Request) -> dict:
     if invalid:
         fail(400, "bad_request", fieldErrors=invalid)
     chat = request.app.state.chat
-    person_id = request.app.state.identity_store.authenticate(request.state.token)["personId"]
+    person_id = request.app.state.identity_store.authenticate(request.state.credential)["personId"]
     return summarize(chat.create(cid, title, person_id))
 
 
@@ -576,11 +576,11 @@ async def events(request: Request, cid: str, after: str | None = None) -> Stream
     chat.scoped(cid, request)
     reference = request.headers.get("Last-Event-ID", "") if after is None else after
     if not reference:
-        return chat.stream(cid, 0, request.app.state.identity_store, request.state.token)
+        return chat.stream(cid, 0, request.app.state.identity_store, request.state.credential)
     if reference.isascii() and reference.isdecimal() and len(reference) <= 19:
         cursor = int(reference)
         if cursor <= 2**63 - 1 and chat.store.has_cursor(cid, cursor):
-            return chat.stream(cid, cursor, request.app.state.identity_store, request.state.token)
+            return chat.stream(cid, cursor, request.app.state.identity_store, request.state.credential)
     fail(409, "unknown_cursor", resyncRequired=True)
 
 

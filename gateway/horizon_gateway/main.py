@@ -49,7 +49,7 @@ async def require_bearer_for_v1(request: Request, call_next):  # type: ignore[no
         try:
             credential = extract_bearer(authorization)
             request.state.identity = store(request).authenticate(credential)
-            request.state.token = credential
+            request.state.credential = credential
         except HTTPException as exc:
             return JSONResponse({"detail": exc.detail}, exc.status_code, headers=exc.headers)
     response = await call_next(request)

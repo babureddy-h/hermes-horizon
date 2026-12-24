@@ -84,4 +84,4 @@ async def audit(request: Request) -> dict:
 
 @router.post("/admin/kill-switch")
 async def kill_switch(request: Request) -> dict:
-    return store(request).kill_switch(owner(request)["personId"], request.state.token)
+    return store(request).kill_switch(owner(request)["personId"], request.state.credential)
