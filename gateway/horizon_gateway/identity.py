@@ -87,7 +87,7 @@ CREATE TABLE IF NOT EXISTS challenges (
 );
 CREATE TABLE IF NOT EXISTS audit_log (
     id INTEGER PRIMARY KEY, ts TEXT NOT NULL, actor TEXT NOT NULL,
-    action TEXT NOT NULL, subject TEXT
+    action TEXT NOT NULL, subject TEXT, detail TEXT
 );
 CREATE TRIGGER IF NOT EXISTS audit_no_update BEFORE UPDATE ON audit_log BEGIN
     SELECT RAISE(ABORT, 'audit log is append-only');
@@ -131,10 +131,11 @@ class IdentityStore:
         return db.execute("SELECT epoch, locked FROM host").fetchone()
 
     @staticmethod
-    def audit(db: sqlite3.Connection, actor: str, action: str, subject: str | None = None):
+    def audit(db: sqlite3.Connection, actor: str, action: str, subject: str | None = None,
+              detail: str | None = None):
         db.execute(
-            "INSERT INTO audit_log(ts, actor, action, subject) VALUES (?, ?, ?, ?)",
-            (timestamp(clock()), actor, action, subject),
+            "INSERT INTO audit_log(ts, actor, action, subject, detail) VALUES (?, ?, ?, ?, ?)",
+            (timestamp(clock()), actor, action, subject, detail),
         )
 
     def authenticate(self, token: str | None, db: sqlite3.Connection | None = None) -> dict:
@@ -166,7 +167,7 @@ class IdentityStore:
         with self.transaction() as db:
             db.execute("INSERT INTO invites VALUES (?, ?, ?, ?, ?, NULL, NULL)",
                        (invite_id, label, digest(code), issued, expires))
-            self.audit(db, actor, "invite_issued", invite_id)
+            self.audit(db, actor, "invite_issued", invite_id, label)
         return {"inviteId": invite_id, "personLabel": label, "code": code,
                 "issuedAt": timestamp(issued), "expiresAt": timestamp(expires)}
 
