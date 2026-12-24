@@ -55,6 +55,11 @@ fun SessionHost(
     app: HorizonApp? = null,
 ) {
     val state by controller.state.collectAsStateWithLifecycle()
+    val rejection = app?.accessRejection?.collectAsStateWithLifecycle()?.value
+    if (rejection != null) {
+        UnlockedDestination { StatusPlaceholder(rejection, "horizon_access_revoked") }
+        return
+    }
     when (state) {
         SessionState.UNKNOWN -> StatusPlaceholder(text = PREPARING_TEXT, tag = DESC_PREPARING)
         SessionState.UNPAIRED -> UnlockedDestination { SetupScreen() }
@@ -136,6 +141,7 @@ private fun PairedHome(
 ) {
     val scope = rememberCoroutineScope()
     val seam = app?.seamChat?.collectAsStateWithLifecycle()?.value
+    val identity = app?.identity?.collectAsStateWithLifecycle()?.value
     val playground = app?.playground?.collectAsStateWithLifecycle()?.value
     var chat by remember { mutableStateOf(app?.isSeamChat(seam) == true) }
     LaunchedEffect(seam) {
@@ -146,10 +152,10 @@ private fun PairedHome(
         remember(chat, seam, controller.knownHostOrNull(), controller.knownPort()) {
             if (chat) app?.chatController(scope) else null
         }
-    if (BuildConfig.SEAM_ENABLED && app != null && playground != null) {
+    if (BuildConfig.SEAM_ENABLED && app != null && identity?.role == "OWNER" && playground != null) {
         UnlockedDestination { PlaygroundScreen(playground) { app.playground.value = null } }
     } else if (chatController != null) {
-        UnlockedDestination { ChatScreen(chatController) { chat = false } }
+        UnlockedDestination { ChatScreen(chatController, identity) { chat = false } }
     } else if (editing) {
         HostEditScreen(onDone = { editing = false })
     } else {

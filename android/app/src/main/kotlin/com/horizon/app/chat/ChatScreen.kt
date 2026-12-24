@@ -30,12 +30,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.unit.dp
+import com.horizon.app.GatewayIdentity
 import com.horizon.ui.ThemeRegistry
 import org.json.JSONObject
 
 @Composable
 internal fun ChatScreen(
     controller: ChatController,
+    identity: GatewayIdentity?,
     onBack: () -> Unit,
 ) {
     BackHandler(onBack = onBack)
@@ -58,8 +60,14 @@ internal fun ChatScreen(
                 Text("Streaming…", Modifier.chatTag("horizon_chat_streaming"))
             }
         }
+        if (identity != null) {
+            Text(
+                if (identity.role == "OWNER") "Owner" else "Secondary",
+                Modifier.chatTag("horizon_identity_${identity.personId} horizon_role_${identity.role.lowercase()}"),
+            )
+        }
         ConversationList(controller)
-        ChatThread(controller, Modifier.weight(1f))
+        ChatThread(controller, identity?.role != "OWNER", Modifier.weight(1f))
         Composer(controller)
     }
 }
@@ -67,6 +75,7 @@ internal fun ChatScreen(
 @Composable
 private fun ChatThread(
     controller: ChatController,
+    restrictOwnerActions: Boolean,
     modifier: Modifier,
 ) {
     val cid = controller.selected
@@ -94,6 +103,7 @@ private fun ChatThread(
                         entry,
                         prompt?.optDouble("expiresAt", 0.0) ?: 0.0,
                         pid != null && controller.submitting(pid),
+                        restrictOwnerActions,
                         controller::answer,
                     )
                 }
@@ -202,7 +212,7 @@ internal fun PlaygroundScreen(
         Column(Modifier.verticalScroll(rememberScrollState()).padding(ThemeRegistry.spacing.sm.dp)) {
             ChatAction("Home", "horizon_playground_home", onClick = onBack)
             key(surface) {
-                ChatSurface(surfaceEntry(surface), 0.0, false) { _, _ -> }
+                ChatSurface(surfaceEntry(surface), 0.0, false, false) { _, _ -> }
             }
         }
     }

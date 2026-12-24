@@ -37,7 +37,7 @@ internal class ChatGateway(
     private val baseUrl: String,
     private val transport: GatewayConnection,
     private val bearer: () -> String?,
-    private val unauthorized: (String) -> Unit,
+    private val unauthorized: (String, String?) -> Unit,
 ) {
     suspend fun request(
         path: String,
@@ -100,6 +100,9 @@ internal class ChatGateway(
                             }
                         }
                     }
+                    // A revoked stream closes without an HTTP status. Recheck the token
+                    // before normal reconnect backoff so lockout can surface immediately.
+                    request("/v1/identity/me")
                     close(IOException("Event stream closed"))
                 } catch (error: IOException) {
                     close(error)
@@ -132,9 +135,16 @@ internal class ChatGateway(
         token: String,
     ) {
         val status = connection.responseCode
-        if (status == UNAUTHORIZED) unauthorized(token)
+        if (status == UNAUTHORIZED) unauthorized(token, accessRejectionCode(connection))
         if (status !in HttpsURLConnection.HTTP_OK until HttpsURLConnection.HTTP_MULT_CHOICE) throw GatewayStatus(status)
     }
 }
 
 internal fun conversationPath(cid: String): String = "/v1/conversations/${Uri.encode(cid)}"
+
+internal fun accessRejectionCode(connection: java.net.HttpURLConnection): String? =
+    runCatching {
+        connection.errorStream?.bufferedReader()?.use {
+            JSONObject(it.readText()).optJSONObject("detail")?.optString("code")
+        }
+    }.getOrNull()

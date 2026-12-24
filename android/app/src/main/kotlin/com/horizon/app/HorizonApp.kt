@@ -14,6 +14,7 @@ import com.horizon.app.chat.ChatCache
 import com.horizon.app.chat.ChatController
 import com.horizon.app.chat.ChatGateway
 import com.horizon.app.chat.GatewayConnection
+import com.horizon.app.chat.accessRejectionCode
 import com.horizon.app.seam.SeamReceiver
 import com.horizon.core.network.AuthorizingPostTransport
 import com.horizon.core.network.AuthorizingTransport
@@ -90,7 +91,9 @@ class HorizonApp :
      * Raw client used ONLY by [verifyConnection]: it probes candidate credentials that are
      * not in the vault yet, so the token is passed explicitly.
      */
-    private val setupProbeClient by lazy { GatewayClient(gatewayTransport) }
+    private val setupProbeClient by lazy {
+        GatewayClient(JdkGatewayTransport(openConnection = gatewayConnection::open))
+    }
 
     /**
      * Steady-state authenticated pipeline. Every request is stamped with the vault-backed
@@ -105,17 +108,60 @@ class HorizonApp :
             AuthorizingTransport(
                 gatewayTransport,
                 sessionController::bearerOrNull,
-                sessionController::onUnauthorized,
+                {},
             ),
         )
     }
 
     private val gatewayConnection by lazy { GatewayConnection(this) }
-    private val gatewayTransport by lazy { JdkGatewayTransport(openConnection = gatewayConnection::open) }
+    private val gatewayTransport by lazy {
+        JdkGatewayTransport(openConnection = gatewayConnection::open) { connection, headers ->
+            val token = headers["Authorization"]?.removePrefix("Bearer ") ?: return@JdkGatewayTransport
+            val url = connection.url
+            val baseUrl = "${url.protocol}://${url.authority}"
+            rejectAccess(baseUrl, token, accessRejectionCode(connection))
+        }
+    }
 
     internal val seamChat = MutableStateFlow<String?>(null)
     internal val playground = MutableStateFlow<JSONObject?>(null)
     private val seamPreferences by lazy { getSharedPreferences("internal_navigation", MODE_PRIVATE) }
+
+    private val identityPreferences by lazy { getSharedPreferences("gateway_identity", MODE_PRIVATE) }
+    private val pairingLock = Mutex()
+    private val identityLock = Any()
+    internal val accessRejection by lazy {
+        MutableStateFlow(identityPreferences.getString("access_rejection", null))
+    }
+    internal val identity by lazy {
+        MutableStateFlow(
+            identityPreferences.getString("person_id", null)?.let { personId ->
+                GatewayIdentity(personId, identityPreferences.getString("role", "").orEmpty())
+            },
+        )
+    }
+
+    private fun rejectAccess(
+        baseUrl: String,
+        token: String,
+        code: String?,
+    ) {
+        synchronized(identityLock) {
+            if (sessionController.bearerOrNull() != token || pairedBaseUrl() != baseUrl) return
+            val reason = when (code) {
+                "device_revoked" -> "Device revoked — reconnect or contact the administrator. Access revoked."
+                "access_revoked" -> "Access revoked — contact the administrator."
+                "host_locked_out" -> "Access locked out — owner re-pairing required at the Mac."
+                else -> null
+            }
+            if (reason != null) {
+                identityPreferences.edit().putString("access_rejection", reason).commit()
+                accessRejection.value = reason
+            }
+            playground.value = null
+            sessionController.onUnauthorized()
+        }
+    }
 
     internal fun chatController(scope: CoroutineScope): ChatController? {
         val bearer = sessionController.bearerOrNull()
@@ -124,11 +170,7 @@ class HorizonApp :
         val gateway =
             ChatGateway(baseUrl, gatewayConnection, {
                 bearer.takeIf { sessionController.bearerOrNull() == it && pairedBaseUrl() == baseUrl }
-            }) { rejected ->
-                if (sessionController.bearerOrNull() == rejected && pairedBaseUrl() == baseUrl) {
-                    sessionController.onUnauthorized()
-                }
-            }
+            }) { rejected, code -> rejectAccess(baseUrl, rejected, code) }
         return ChatController(gateway, ChatCache(this, baseUrl, bearer), scope)
     }
 
@@ -139,26 +181,39 @@ class HorizonApp :
         if (!BuildConfig.SEAM_ENABLED || authController.state.value != AuthState.UNLOCKED || token.isBlank()) {
             return@withContext
         }
-        runCatching {
-            val uri = URI(baseUrl)
-            val host = uri.host
-            val port = if (uri.port == -1) HTTPS_PORT else uri.port
-            require(uri.scheme == "https" && uri.userInfo == null && uri.query == null && uri.fragment == null)
-            require(host != null && uri.path in setOf("", "/"))
-            val target = HostValidator.validate("$host:$port") as? HostValidation.Valid ?: return@runCatching
-            if (setupProbeClient.probeHealth(target.baseUrl, token) !is ProbeOutcome.Connected) return@runCatching
-            if (authController.state.value == AuthState.UNLOCKED &&
-                sessionController.markPaired(StoredCredential(host, port, token))
-            ) {
-                seamPreferences.edit().putString("gateway", target.baseUrl).commit()
-                seamChat.value = target.baseUrl
+        pairingLock.withLock {
+            runCatching {
+                val uri = URI(baseUrl)
+                val host = uri.host
+                val port = if (uri.port == -1) HTTPS_PORT else uri.port
+                require(uri.scheme == "https" && uri.userInfo == null && uri.query == null && uri.fragment == null)
+                require(host != null && uri.path in setOf("", "/"))
+                val target = HostValidator.validate("$host:$port") as? HostValidation.Valid ?: return@runCatching
+                val response = ChatGateway(target.baseUrl, gatewayConnection, { token }) { _, _ -> }
+                    .request("/v1/identity/me")
+                val candidate = GatewayIdentity(response.getString("personId"), response.getString("role"))
+                require(candidate.personId.isNotBlank() && candidate.role in setOf("OWNER", "SECONDARY"))
+                synchronized(identityLock) {
+                    if (identity.value?.personId?.let { it != candidate.personId } == true) return@runCatching
+                    if (authController.state.value == AuthState.UNLOCKED &&
+                        sessionController.markPaired(StoredCredential(host, port, token))
+                    ) {
+                        identityPreferences.edit().putString("person_id", candidate.personId)
+                            .putString("role", candidate.role).remove("access_rejection").commit()
+                        identity.value = candidate
+                        accessRejection.value = null
+                        playground.value = null
+                        seamPreferences.edit().putString("gateway", target.baseUrl).commit()
+                        seamChat.value = target.baseUrl
+                    }
+                }
             }
         }
         Unit
     }
 
     internal fun showPlayground(payload: String) {
-        if (!BuildConfig.SEAM_ENABLED || payload.length > MAX_PLAYGROUND_PAYLOAD) return
+        if (!BuildConfig.SEAM_ENABLED || payload.length > MAX_PLAYGROUND_PAYLOAD || identity.value?.role != "OWNER") return
         if (authController.state.value == AuthState.UNLOCKED && sessionController.state.value == SessionState.PAIRED) {
             playground.value = runCatching { JSONObject(payload) }.getOrNull()
         }
@@ -177,7 +232,7 @@ class HorizonApp :
             AuthorizingPostTransport(
                 gatewayTransport,
                 sessionController::bearerOrNull,
-                sessionController::onUnauthorized,
+                {},
             )
         OfflineQueueCoordinator(
             SqlCipherOutboxStore(this, keystoreCipher),
@@ -193,7 +248,9 @@ class HorizonApp :
     override val meshAccessController: MeshAccessController by lazy {
         MeshAccessController(
             MeshConsentStore(this, keystoreCipher),
-            DeviceRoleProvider { DeviceRole.OWNER },
+            DeviceRoleProvider {
+                if (identity.value?.role == "SECONDARY") DeviceRole.SECONDARY else DeviceRole.OWNER
+            },
             applicationScope,
         )
     }
@@ -316,3 +373,5 @@ class HorizonApp :
         const val NO_HOST_DETAIL = "No gateway address"
     }
 }
+
+internal data class GatewayIdentity(val personId: String, val role: String)
