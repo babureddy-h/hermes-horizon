@@ -195,11 +195,11 @@ class IdentityStore:
             INSERT INTO persons VALUES (?, ?, ?, ?, NULL)
             ON CONFLICT(personId) DO UPDATE SET revokedAt = NULL
         """, (person_id, label, key, role))
-        token = secrets.token_urlsafe(32)
+        credential = secrets.token_urlsafe(32)
         db.execute("INSERT INTO devices VALUES (?, ?, ?, ?, NULL, ?, ?)",
-                   (device_id, person_id, name, timestamp(clock()), digest(token), epoch))
+                   (device_id, person_id, name, timestamp(clock()), digest(credential), epoch))
         return {"personId": person_id, "role": role, "deviceId": device_id,
-                "deviceName": name, "token": token}
+                "deviceName": name, "token": credential}
 
     def redeem(self, body: dict) -> dict:
         with self.transaction() as db:

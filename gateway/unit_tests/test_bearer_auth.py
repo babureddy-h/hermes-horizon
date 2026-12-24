@@ -43,7 +43,7 @@ def test_v1_health_correct_token_is_200_without_token_in_body(client: TestClient
     response = client.get("/v1/health", headers={"Authorization": f"bearer {device_token}"})
     assert response.status_code == 200
     assert response.json() == {"status": "ok", "scope": "v1"}
-    assert FIXTURE not in response.text
+    assert device_token not in response.text
 
 
 def test_unknown_v1_paths_are_guarded(client: TestClient) -> None:

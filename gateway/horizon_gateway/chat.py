@@ -103,6 +103,10 @@ def envelope(cid: str, turn: dict, kind: str, payload: dict) -> dict:
     return event
 
 
+def stamp_person(event: dict, person_id: str | None) -> dict:
+    return event | {"personId": person_id, "payload": event["payload"] | {"personId": person_id}}
+
+
 @dataclass
 class SecretChallenge:
     event: dict
@@ -138,14 +142,22 @@ class Chat:
         for record in self.fixture.get("conversations", []):
             cid = record["conversationId"]
             if record.get("personId") and self.store.get(cid) is None:
-                self.create(cid, record.get("title", "Main"), record["personId"])
+                try:
+                    self.create(cid, record.get("title", "Main"), record["personId"])
+                except HTTPException as exc:
+                    if exc.status_code not in (404, 409):
+                        raise
 
     def create(self, cid: str, title: str, person_id: str) -> dict:
         state = {
             "conversationId": cid, "title": title, "updatedAt": now(), "personId": person_id,
             "entries": {}, "prompts": {}, "turns": {}, "receipts": {},
         }
-        self.store.save(state)
+        if not self.store.insert(state):
+            existing = self.store.get(cid)
+            if existing is not None and existing.get("personId") == person_id:
+                fail(409, "conversation_conflict")
+            fail(404, "not_found")
         return state
 
     def get(self, cid: str) -> dict:
@@ -162,10 +174,6 @@ class Chat:
         return state
 
     def publish(self, cid: str, cursor: int | None, event: dict) -> None:
-        state = self.store.get(cid)
-        if state is not None:
-            event = event | {"personId": state.get("personId"),
-                             "payload": event["payload"] | {"personId": state.get("personId")}}
         for queue in self.subscribers.get(cid, ()):
             if queue.full():
                 # Disconnect slow consumers so they can catch up from the journal.
@@ -178,8 +186,7 @@ class Chat:
     def commit(self, state: dict, event: dict | None = None, effects: tuple = ()) -> None:
         state["updatedAt"] = now()
         if event is not None:
-            event = event | {"personId": state.get("personId"),
-                             "payload": event["payload"] | {"personId": state.get("personId")}}
+            event = stamp_person(event, state.get("personId"))
         cursor = self.store.save(state, event=event, effects=effects)
         if event is not None:
             self.publish(state["conversationId"], cursor, event)
@@ -270,9 +277,11 @@ class Chat:
         elif kind == "surface_commit":
             surface = payload["surface"]
             config = self.fixture.get("prompts", {}).get(surface.get("promptId"), {})
-            restricted = config.get("ownerOnly") is True or config.get("actionClass") in {
-                "money", "egress", "security",
-            }
+            action_class = config.get("actionClass", surface.get("actionClass"))
+            restricted = (
+                config.get("ownerOnly") is True or surface.get("ownerOnly") is True
+                or action_class in ("money", "egress", "security")
+            )
             payload["surface"] = surface = surface | {"ownerOnly": restricted}
             self.commit_surface(state, turn, surface)
         elif kind == "prompt_resolved":
@@ -289,7 +298,7 @@ class Chat:
         if kind in {"secret_prompt", "secret_prompt_closed"}:
             self.commit(state)
             if kind == "secret_prompt":
-                self.open_secret(cid, data)
+                self.open_secret(cid, stamp_person(data, state.get("personId")))
             else:
                 self.close_secret((cid, data["promptId"]), payload["reason"])
         else:
@@ -311,9 +320,10 @@ class Chat:
         if challenge is None:
             return
         cid, pid = key
-        self.publish(cid, None, envelope(cid, challenge.event, "secret_prompt_closed", {
+        event = envelope(cid, challenge.event, "secret_prompt_closed", {
             "promptId": pid, "surfaceId": challenge.event["surfaceId"], "reason": reason,
-        }))
+        })
+        self.publish(cid, None, stamp_person(event, challenge.event.get("personId")))
 
     def expire_secrets(self) -> None:
         current = asyncio.get_running_loop().time()
@@ -505,15 +515,11 @@ async def create_conversation(request: Request) -> dict:
         fail(400, "bad_request", fieldErrors=invalid)
     chat = request.app.state.chat
     person_id = request.app.state.identity_store.authenticate(request.state.token)["personId"]
-    existing = chat.store.get(cid)
-    if existing is not None:
-        if existing.get("personId") != person_id:
-            fail(404, "not_found")
-        fail(409, "conversation_conflict")
     return summarize(chat.create(cid, title, person_id))
 
 
 @router.get("/{cid}")
+@router.get("/{cid}/sync")
 async def snapshot(request: Request, cid: str) -> dict:
     chat = request.app.state.chat
     state = chat.scoped(cid, request)

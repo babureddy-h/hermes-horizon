@@ -20,16 +20,18 @@ def append_request(path: Path, record: dict) -> None:
 def history_cipher(directory: Path | None) -> Fernet:
     if directory is None:
         return Fernet(Fernet.generate_key())
+    directory = directory.resolve()
     configured = os.environ.get("HORIZON_CHAT_KEY_FILE")
     key_path = Path(configured) if configured else directory.with_name(directory.name + ".chat.key")
     if not key_path.exists():
         if (directory / "chat.sqlite3").is_file():
             with closing(sqlite3.connect(directory / "chat.sqlite3")) as db:
                 tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master")}
-                if "conversations" in tables and db.execute(
-                    "SELECT 1 FROM conversations WHERE typeof(state) = 'blob' LIMIT 1"
-                ).fetchone():
-                    raise RuntimeError("Encrypted history key is missing")
+                for table, column in (("conversations", "state"), ("events", "event")):
+                    if table in tables and db.execute(
+                        f"SELECT 1 FROM {table} WHERE typeof({column}) = 'blob' LIMIT 1"
+                    ).fetchone() and not key_path.exists():
+                        raise RuntimeError("Encrypted history key is missing")
         with NamedTemporaryFile(dir=key_path.parent) as temporary:
             temporary.write(Fernet.generate_key())
             temporary.flush()
@@ -119,6 +121,14 @@ class ChatStore:
     def conversations(self) -> list[dict]:
         rows = self.db.execute("SELECT state FROM conversations ORDER BY rowid")
         return [self._open(row[0]) for row in rows]
+
+    def insert(self, state: dict) -> bool:
+        with self.db:
+            result = self.db.execute(
+                "INSERT OR IGNORE INTO conversations VALUES (?, ?)",
+                (state["conversationId"], self._seal(state)),
+            )
+        return result.rowcount == 1
 
     def save(
         self, state: dict, *, event: dict | None = None, effects: tuple[dict, ...] = ()

@@ -47,12 +47,14 @@ async def require_bearer_for_v1(request: Request, call_next):  # type: ignore[no
         authorization is None and (public_post or path in ABSENT_RECOVERY_PATHS)
     ):
         try:
-            token = extract_bearer(authorization)
-            request.state.identity = store(request).authenticate(token)
-            request.state.token = token
+            credential = extract_bearer(authorization)
+            request.state.identity = store(request).authenticate(credential)
+            request.state.token = credential
         except HTTPException as exc:
             return JSONResponse({"detail": exc.detail}, exc.status_code, headers=exc.headers)
     response = await call_next(request)
+    if path.startswith(V1_PREFIX):
+        response.headers["Cache-Control"] = "no-store"
     chat = getattr(request.app.state, "chat", None)
     if chat is not None and chat.store.directory is not None:
         append_request(chat.store.directory / "requests.jsonl", {
