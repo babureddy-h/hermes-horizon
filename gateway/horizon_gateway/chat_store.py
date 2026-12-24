@@ -5,12 +5,40 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+from contextlib import closing
 from pathlib import Path
+from tempfile import NamedTemporaryFile
+
+from cryptography.fernet import Fernet
 
 
 def append_request(path: Path, record: dict) -> None:
     with path.open("a", encoding="utf-8") as stream:
         stream.write(json.dumps(record) + "\n")
+
+
+def history_cipher(directory: Path | None) -> Fernet:
+    if directory is None:
+        return Fernet(Fernet.generate_key())
+    configured = os.environ.get("HORIZON_CHAT_KEY_FILE")
+    key_path = Path(configured) if configured else directory.with_name(directory.name + ".chat.key")
+    if not key_path.exists():
+        if (directory / "chat.sqlite3").is_file():
+            with closing(sqlite3.connect(directory / "chat.sqlite3")) as db:
+                tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master")}
+                if "conversations" in tables and db.execute(
+                    "SELECT 1 FROM conversations WHERE typeof(state) = 'blob' LIMIT 1"
+                ).fetchone():
+                    raise RuntimeError("Encrypted history key is missing")
+        with NamedTemporaryFile(dir=key_path.parent) as temporary:
+            temporary.write(Fernet.generate_key())
+            temporary.flush()
+            os.fsync(temporary.fileno())
+            try:
+                os.link(temporary.name, key_path)
+            except FileExistsError:
+                pass
+    return Fernet(key_path.read_bytes())
 
 
 class ChatStore:
@@ -21,10 +49,14 @@ class ChatStore:
         if directory is not None:
             directory.mkdir(parents=True, exist_ok=True)
             path = directory / "chat.sqlite3"
+            self.cipher = history_cipher(directory)
             fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
             os.close(fd)
             database = str(path)
+        else:
+            self.cipher = history_cipher(None)
         self.db = sqlite3.connect(database)
+        self.db.execute("PRAGMA secure_delete = ON")
         self.db.executescript("""
             CREATE TABLE IF NOT EXISTS conversations (
                 cid TEXT PRIMARY KEY, state TEXT NOT NULL
@@ -39,6 +71,33 @@ class ChatStore:
                 sequence INTEGER NOT NULL, offset INTEGER NOT NULL
             );
         """)
+
+        self._encrypt_existing_history()
+
+    def _encrypt_existing_history(self) -> None:
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            for table, column in (("conversations", "state"), ("events", "event")):
+                rows = self.db.execute(
+                    f"SELECT rowid, {column} FROM {table} WHERE typeof({column}) = 'text'"
+                ).fetchall()
+                self.db.executemany(
+                    f"UPDATE {table} SET {column} = ? WHERE rowid = ?",
+                    [(self.cipher.encrypt(value.encode()), rowid) for rowid, value in rows],
+                )
+            if self.db.execute("PRAGMA journal_mode").fetchone()[0] == "wal":
+                # Remove pre-migration WAL frames once the write transaction commits.
+                checkpoint = True
+            else:
+                checkpoint = False
+        if checkpoint:
+            self.db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+
+    def _seal(self, value: dict) -> bytes:
+        return self.cipher.encrypt(json.dumps(value).encode())
+
+    def _open(self, value: bytes) -> dict:
+        return json.loads(self.cipher.decrypt(value))
 
     def reset_effects(self) -> None:
         """Start a fresh effects observation log (state/journal persist)."""
@@ -55,11 +114,11 @@ class ChatStore:
         row = self.db.execute(
             "SELECT state FROM conversations WHERE cid = ?", (cid,)
         ).fetchone()
-        return json.loads(row[0]) if row else None
+        return self._open(row[0]) if row else None
 
     def conversations(self) -> list[dict]:
         rows = self.db.execute("SELECT state FROM conversations ORDER BY rowid")
-        return [json.loads(row[0]) for row in rows]
+        return [self._open(row[0]) for row in rows]
 
     def save(
         self, state: dict, *, event: dict | None = None, effects: tuple[dict, ...] = ()
@@ -70,12 +129,12 @@ class ChatStore:
             self.db.execute(
                 """INSERT INTO conversations VALUES (?, ?)
                    ON CONFLICT(cid) DO UPDATE SET state = excluded.state""",
-                (cid, json.dumps(state)),
+                (cid, self._seal(state)),
             )
             if event is not None:
                 cursor = self.db.execute(
                     "INSERT INTO events(cid, event) VALUES (?, ?)",
-                    (cid, json.dumps(event)),
+                    (cid, self._seal(event)),
                 ).lastrowid
             self._enqueue_effects(effects)
         self.flush_effects()
@@ -148,4 +207,4 @@ class ChatStore:
             "SELECT cursor, event FROM events WHERE cid = ? AND cursor > ? ORDER BY cursor",
             (cid, cursor),
         )
-        return [(key, json.loads(event)) for key, event in rows]
+        return [(key, self._open(event)) for key, event in rows]
