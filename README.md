@@ -28,9 +28,9 @@
 
 ## What Is Hermes Horizon?
 
-**Hermes Horizon** is a mobile companion app for **Hermes Agent** — similar in purpose to **Nous Research's recently released Hermes Mobile**, letting you install the app on your phone and connect directly to your **local or cloud-hosted Hermes instances** from anywhere.
+**Hermes Horizon** is a mobile companion app for **Hermes Agent** — similar in purpose to **other recently released Mobile apps**, letting you install the app on your phone and connect directly to your **local or cloud-hosted Hermes instances** from anywhere.
 
-Where Hermes Horizon goes further is its focus on **hardened mobile security**, **rich interactive A2UI chat**, and **zero telemetry** — adding capabilities not found in the standard mobile experience.
+Where Hermes Horizon goes further is its focus on **hardened mobile security**, **rich interactive A2UI chat**, and **zero telemetry** — adding additional capabilities.
 
 ### How It Works
 
@@ -39,7 +39,7 @@ Where Hermes Horizon goes further is its focus on **hardened mobile security**, 
 3. **Chat, review, and approve safely** — stream answers, complete inline forms, pick choices, approve sensitive actions, and pass one-time secrets without exposing them to chat history or logs.
 4. **Stay protected offline** — if your connection drops, partial responses are preserved and new messages queue in encrypted storage until you reconnect.
 
-### What Makes It Different From Hermes Mobile
+### What Makes It Different From Other Hermes Agent Mobile Apps
 
 - **Hardened mobile client:** Biometric and device-credential lock gate, screen-capture protection (`FLAG_SECURE`), automatic re-lock on background/pause, backups disabled (`allowBackup="false"`), and minimal allowlisted permissions.
 - **Rich A2UI chat:** Live streaming replies paired with atomic staged cards, validated inline forms, single/multi-select pickers with a custom **Other** field, and quick-reply chips where free typing is always available.
