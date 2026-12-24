@@ -524,13 +524,15 @@ async def snapshot(request: Request, cid: str) -> dict:
     chat = request.app.state.chat
     state = chat.scoped(cid, request)
     chat.expire_approvals(state)
+    turns = [
+        {key: turn[key] for key in ("turnId", "messageId", "state")}
+        for turn in state["turns"].values()
+    ]
     return summarize(state) | {
         "entries": list(state["entries"].values()),
         "promptStates": list(state["prompts"].values()),
-        "activeTurns": [
-            {key: turn[key] for key in ("turnId", "messageId", "state")}
-            for turn in state["turns"].values()
-        ],
+        "activeTurns": [turn for turn in turns if turn["state"] == "active"],
+        "finishedTurns": [turn for turn in turns if turn["state"] != "active"],
         "eventWatermark": chat.store.watermark(cid),
     }
 

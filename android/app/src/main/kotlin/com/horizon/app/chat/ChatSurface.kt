@@ -73,7 +73,6 @@ internal fun ChatSurface(
     entry: JSONObject,
     deadline: Double,
     submitting: Boolean,
-    restrictOwnerActions: Boolean,
     onAnswer: (JSONObject, JSONObject) -> Unit,
 ) {
     val data = entry.optJSONObject("surface") ?: return
@@ -82,10 +81,6 @@ internal fun ChatSurface(
     val props = data.optJSONObject("props")
     if (props == null || !supported(data, props, kind)) {
         Text(data.string("fallbackText"), Modifier.fillMaxWidth().chatTag("horizon_fallback_$sid"))
-        return
-    }
-    if (restrictOwnerActions && kind == "approval" && data.optBoolean("ownerOnly")) {
-        Text("Owner-only action", Modifier.fillMaxWidth().chatTag("horizon_restricted_$sid"))
         return
     }
     val status = if (submitting && entry.string("status") == "open") "submitting" else entry.string("status")

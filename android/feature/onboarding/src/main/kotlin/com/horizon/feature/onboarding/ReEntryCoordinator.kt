@@ -15,6 +15,7 @@ import kotlinx.coroutines.withContext
 class ReEntryCoordinator(
     private val controller: SessionController,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val saveCredential: suspend (StoredCredential) -> Boolean = controller::markPaired,
 ) {
     sealed interface SaveResult {
         /** Credential stored; the session is PAIRED again and traffic resumes. */
@@ -45,7 +46,7 @@ class ReEntryCoordinator(
             }
         val saved =
             withContext(ioDispatcher) {
-                controller.markPaired(StoredCredential(valid.host, valid.port, valid.token))
+                saveCredential(StoredCredential(valid.host, valid.port, valid.token))
             }
         return if (saved) SaveResult.Saved else SaveResult.StoreFailed
     }

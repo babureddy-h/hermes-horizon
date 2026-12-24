@@ -97,11 +97,8 @@ class HorizonApp :
 
     /**
      * Steady-state authenticated pipeline. Every request is stamped with the vault-backed
-     * bearer by [AuthorizingTransport]. On HTTP 401 the session is locked out:
-     * [SessionController.onUnauthorized] drops the bearer and clears the vault, so
-     * `bearerOrNull()` is null afterwards and the transport refuses ALL further requests
-     * with zero network I/O until re-pairing ([SessionController.markPaired]) succeeds,
-     * at which point traffic resumes naturally.
+     * bearer by [AuthorizingTransport]. The transport records any access rejection
+     * before the session clears the bearer and stops further authenticated traffic.
      */
     private val pairedGatewayClient by lazy {
         GatewayClient(
@@ -148,12 +145,13 @@ class HorizonApp :
     ) {
         synchronized(identityLock) {
             if (sessionController.bearerOrNull() != token || pairedBaseUrl() != baseUrl) return
-            val reason = when (code) {
-                "device_revoked" -> "Device revoked — reconnect or contact the administrator. Access revoked."
-                "access_revoked" -> "Access revoked — contact the administrator."
-                "host_locked_out" -> "Access locked out — owner re-pairing required at the Mac."
-                else -> null
-            }
+            val reason =
+                when (code) {
+                    "device_revoked" -> "Device revoked — reconnect or contact the administrator. Access revoked."
+                    "access_revoked" -> "Access revoked — contact the administrator."
+                    "host_locked_out" -> "Access locked out — owner re-pairing required at the Mac."
+                    else -> null
+                }
             if (reason != null) {
                 identityPreferences.edit().putString("access_rejection", reason).commit()
                 accessRejection.value = reason
@@ -174,46 +172,75 @@ class HorizonApp :
         return ChatController(gateway, ChatCache(this, baseUrl, bearer), scope)
     }
 
+    override suspend fun saveCredential(credential: StoredCredential): Boolean =
+        withContext(Dispatchers.IO) {
+            pairingLock.withLock {
+                val target =
+                    HostValidator.validate("${credential.host}:${credential.port}") as? HostValidation.Valid
+                        ?: return@withLock false
+                val candidate =
+                    runCatching { verifyIdentity(target.baseUrl, credential.bearer) }.getOrNull()
+                        ?: return@withLock false
+                synchronized(identityLock) { saveIdentity(credential, candidate) }
+            }
+        }
+
+    private suspend fun verifyIdentity(
+        baseUrl: String,
+        token: String,
+    ): GatewayIdentity {
+        val response = ChatGateway(baseUrl, gatewayConnection, { token }) { _, _ -> }.request("/v1/identity/me")
+        val candidate = GatewayIdentity(response.getString("personId"), response.getString("role"))
+        require(candidate.personId.isNotBlank() && candidate.role in setOf("OWNER", "SECONDARY"))
+        return candidate
+    }
+
+    private fun saveIdentity(
+        credential: StoredCredential,
+        candidate: GatewayIdentity,
+    ): Boolean {
+        val existingPerson = identity.value?.personId
+        val unlocked = authController.state.value == AuthState.UNLOCKED
+        val samePerson = existingPerson == null || existingPerson == candidate.personId
+        if (!unlocked || !samePerson || !sessionController.markPaired(credential)) {
+            return false
+        }
+        identityPreferences.edit().putString("person_id", candidate.personId)
+            .putString("role", candidate.role).remove("access_rejection").commit()
+        identity.value = candidate
+        accessRejection.value = null
+        playground.value = null
+        return true
+    }
+
     internal suspend fun pairFromSeam(
         baseUrl: String,
         token: String,
-    ) = withContext(Dispatchers.IO) {
-        if (!BuildConfig.SEAM_ENABLED || authController.state.value != AuthState.UNLOCKED || token.isBlank()) {
-            return@withContext
-        }
-        pairingLock.withLock {
-            runCatching {
-                val uri = URI(baseUrl)
-                val host = uri.host
-                val port = if (uri.port == -1) HTTPS_PORT else uri.port
-                require(uri.scheme == "https" && uri.userInfo == null && uri.query == null && uri.fragment == null)
-                require(host != null && uri.path in setOf("", "/"))
-                val target = HostValidator.validate("$host:$port") as? HostValidation.Valid ?: return@runCatching
-                val response = ChatGateway(target.baseUrl, gatewayConnection, { token }) { _, _ -> }
-                    .request("/v1/identity/me")
-                val candidate = GatewayIdentity(response.getString("personId"), response.getString("role"))
-                require(candidate.personId.isNotBlank() && candidate.role in setOf("OWNER", "SECONDARY"))
-                synchronized(identityLock) {
-                    if (identity.value?.personId?.let { it != candidate.personId } == true) return@runCatching
-                    if (authController.state.value == AuthState.UNLOCKED &&
-                        sessionController.markPaired(StoredCredential(host, port, token))
-                    ) {
-                        identityPreferences.edit().putString("person_id", candidate.personId)
-                            .putString("role", candidate.role).remove("access_rejection").commit()
-                        identity.value = candidate
-                        accessRejection.value = null
-                        playground.value = null
-                        seamPreferences.edit().putString("gateway", target.baseUrl).commit()
-                        seamChat.value = target.baseUrl
-                    }
-                }
+    ) {
+        if (!BuildConfig.SEAM_ENABLED || token.isBlank()) return
+        val credential = runCatching { seamCredential(baseUrl, token) }.getOrNull() ?: return
+        val target = if (saveCredential(credential)) pairedBaseUrl() else null
+        if (target != null) {
+            withContext(Dispatchers.IO) {
+                seamPreferences.edit().putString("gateway", target).commit()
+                seamChat.value = target
             }
         }
-        Unit
+    }
+
+    private fun seamCredential(
+        baseUrl: String,
+        token: String,
+    ): StoredCredential {
+        val uri = URI(baseUrl)
+        require(uri.scheme == "https" && uri.userInfo == null && uri.query == null && uri.fragment == null)
+        require(uri.path in setOf("", "/"))
+        return StoredCredential(requireNotNull(uri.host), if (uri.port == -1) HTTPS_PORT else uri.port, token)
     }
 
     internal fun showPlayground(payload: String) {
-        if (!BuildConfig.SEAM_ENABLED || payload.length > MAX_PLAYGROUND_PAYLOAD || identity.value?.role != "OWNER") return
+        val owner = identity.value?.role == "OWNER"
+        if (!BuildConfig.SEAM_ENABLED || payload.length > MAX_PLAYGROUND_PAYLOAD || !owner) return
         if (authController.state.value == AuthState.UNLOCKED && sessionController.state.value == SessionState.PAIRED) {
             playground.value = runCatching { JSONObject(payload) }.getOrNull()
         }
@@ -249,7 +276,7 @@ class HorizonApp :
         MeshAccessController(
             MeshConsentStore(this, keystoreCipher),
             DeviceRoleProvider {
-                if (identity.value?.role == "SECONDARY") DeviceRole.SECONDARY else DeviceRole.OWNER
+                if (identity.value?.role == "OWNER") DeviceRole.OWNER else DeviceRole.SECONDARY
             },
             applicationScope,
         )

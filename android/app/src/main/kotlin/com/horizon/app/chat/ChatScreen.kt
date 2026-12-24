@@ -94,18 +94,7 @@ private fun ChatThread(
                 if (entry.string("kind") == "message") {
                     Text(entry.string("text"), Modifier.fillMaxWidth().chatTag("horizon_message_$id"))
                 } else {
-                    val pid = entry.optJSONObject("surface")?.string("promptId")
-                    val prompt =
-                        current.prompts.firstOrNull {
-                            it.string("promptId") == pid && it.optInt("revision") == entry.optInt("revision")
-                        }
-                    ChatSurface(
-                        entry,
-                        prompt?.optDouble("expiresAt", 0.0) ?: 0.0,
-                        pid != null && controller.submitting(pid),
-                        restrictOwnerActions,
-                        controller::answer,
-                    )
+                    RenderChatSurface(controller, entry, restrictOwnerActions)
                 }
             }
         }
@@ -115,6 +104,31 @@ private fun ChatThread(
         controller.failures[cid]?.let {
             Text(it, Modifier.chatTag("horizon_submission_failed"), color = MaterialTheme.colorScheme.error)
         }
+    }
+}
+
+@Composable
+private fun RenderChatSurface(
+    controller: ChatController,
+    entry: JSONObject,
+    restrictOwnerActions: Boolean,
+) {
+    val surface = entry.optJSONObject("surface") ?: return
+    if (restrictOwnerActions && surface.string("componentType") == "approval" && surface.optBoolean("ownerOnly")) {
+        val surfaceId = surface.string("surfaceId")
+        Text("Owner-only action", Modifier.fillMaxWidth().chatTag("horizon_restricted_$surfaceId"))
+    } else {
+        val promptId = surface.string("promptId")
+        val prompt =
+            controller.current.prompts.firstOrNull {
+                it.string("promptId") == promptId && it.optInt("revision") == entry.optInt("revision")
+            }
+        ChatSurface(
+            entry,
+            prompt?.optDouble("expiresAt", 0.0) ?: 0.0,
+            promptId.isNotEmpty() && controller.submitting(promptId),
+            controller::answer,
+        )
     }
 }
 
@@ -212,7 +226,7 @@ internal fun PlaygroundScreen(
         Column(Modifier.verticalScroll(rememberScrollState()).padding(ThemeRegistry.spacing.sm.dp)) {
             ChatAction("Home", "horizon_playground_home", onClick = onBack)
             key(surface) {
-                ChatSurface(surfaceEntry(surface), 0.0, false, false) { _, _ -> }
+                ChatSurface(surfaceEntry(surface), 0.0, false) { _, _ -> }
             }
         }
     }
