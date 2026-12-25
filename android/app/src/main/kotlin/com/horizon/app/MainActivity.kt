@@ -1,19 +1,28 @@
 package com.horizon.app
 
+import android.Manifest
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.horizon.feature.lock.AuthController
 import com.horizon.feature.lock.AuthControllerOwner
 import com.horizon.feature.lock.AuthState
 import com.horizon.feature.lock.LockGate
 import com.horizon.ui.HorizonTheme
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.launch
 
 class MainActivity : FragmentActivity() {
     private val authController: AuthController by lazy {
         (application as AuthControllerOwner).authController
     }
+
+    private val app get() = application as HorizonApp
+    private var requestingNotifications = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         window.setFlags(
@@ -21,11 +30,22 @@ class MainActivity : FragmentActivity() {
             WindowManager.LayoutParams.FLAG_SECURE,
         )
         super.onCreate(savedInstanceState)
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                combine(app.pendingFeed.permissionNeeded, authController.state) { needed, auth ->
+                    needed && auth == AuthState.UNLOCKED
+                }.collect { eligible ->
+                    if (eligible && app.pendingFeed.requestPermission()) {
+                        requestingNotifications = true
+                        requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), NOTIFICATION_PERMISSION_REQUEST)
+                    }
+                }
+            }
+        }
         setContent {
             HorizonTheme {
                 LockGate(
                     unlockedContent = {
-                        val app = application as HorizonApp
                         SessionHost(app.sessionController, app.connectionMonitor.status, app)
                     },
                 )
@@ -33,11 +53,32 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == NOTIFICATION_PERMISSION_REQUEST) {
+            requestingNotifications = false
+            app.pendingFeed.refreshNotification()
+        }
+    }
+
     override fun onPause() {
         super.onPause()
-        (application as HorizonApp).playground.value = null
-        if (authController.state.value == AuthState.UNLOCKED) {
+        app.playground.value = null
+        if (!requestingNotifications && authController.state.value == AuthState.UNLOCKED) {
             authController.lock()
         }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (authController.state.value == AuthState.UNLOCKED) authController.lock()
+    }
+
+    private companion object {
+        const val NOTIFICATION_PERMISSION_REQUEST = 100
     }
 }

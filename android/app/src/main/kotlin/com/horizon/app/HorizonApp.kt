@@ -54,6 +54,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -72,6 +73,8 @@ class HorizonApp :
     override val authController: AuthController = AuthController()
 
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val pendingNotifier by lazy { PendingNotifier(this) }
+    internal val pendingFeed by lazy { PendingFeed(pendingNotifier) }
     private val pairedProbeLock = Mutex()
     private var foreground = false
 
@@ -161,14 +164,19 @@ class HorizonApp :
         }
     }
 
-    internal fun chatController(scope: CoroutineScope): ChatController? {
+    private fun pairedChatGateway(): ChatGateway? {
         val bearer = sessionController.bearerOrNull()
         val baseUrl = pairedBaseUrl()
         if (baseUrl == null || bearer == null) return null
-        val gateway =
-            ChatGateway(baseUrl, gatewayConnection, {
-                bearer.takeIf { sessionController.bearerOrNull() == it && pairedBaseUrl() == baseUrl }
-            }) { rejected, code -> rejectAccess(baseUrl, rejected, code) }
+        return ChatGateway(baseUrl, gatewayConnection, {
+            bearer.takeIf { sessionController.bearerOrNull() == it && pairedBaseUrl() == baseUrl }
+        }) { rejected, code -> rejectAccess(baseUrl, rejected, code) }
+    }
+
+    internal fun chatController(scope: CoroutineScope): ChatController? {
+        val gateway = pairedChatGateway() ?: return null
+        val bearer = sessionController.bearerOrNull() ?: return null
+        val baseUrl = pairedBaseUrl() ?: return null
         return ChatController(gateway, ChatCache(this, baseUrl, bearer), scope)
     }
 
@@ -304,6 +312,16 @@ class HorizonApp :
         }
         offlineQueue.start(connectionMonitor.recoveries)
         observeConnection()
+        pendingNotifier.createChannel()
+        applicationScope.launch(Dispatchers.Main.immediate) {
+            sessionController.state.collectLatest { state ->
+                if (state == SessionState.PAIRED) {
+                    pairedChatGateway()?.let { pendingFeed.collect(it) }
+                } else if (state != SessionState.UNKNOWN) {
+                    pendingFeed.clear()
+                }
+            }
+        }
         applicationScope.launch { sessionController.restore() }
         if (BuildConfig.SEAM_ENABLED) {
             seamChat.value = seamPreferences.getString("gateway", null)
