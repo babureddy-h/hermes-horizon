@@ -258,7 +258,10 @@ private fun SecretCard(
         keyboard?.hide()
         finish(prompt, it)
     }
-    Column(verticalArrangement = Arrangement.spacedBy(ThemeRegistry.spacing.xs.dp)) {
+    Column(
+        modifier = Modifier.chatTag("horizon_surface_${prompt.surface} open"),
+        verticalArrangement = Arrangement.spacedBy(ThemeRegistry.spacing.xs.dp),
+    ) {
         Text(prompt.title, style = MaterialTheme.typography.titleSmall)
         if (prompt.description.isNotEmpty()) Text(prompt.description)
         SecretField("${tag}_field") { value = it }

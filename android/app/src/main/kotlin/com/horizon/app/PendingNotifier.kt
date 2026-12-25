@@ -31,12 +31,16 @@ internal fun pendingText(count: Int): String = if (count == 1) "You have 1 pendi
 internal class PendingNotifier(private val context: Context) {
     fun createChannel() {
         val manager = context.getSystemService(NotificationManager::class.java)
-        manager.createNotificationChannel(NotificationChannel(CHANNEL, "Pending items", NotificationManager.IMPORTANCE_DEFAULT))
+        val channel = NotificationChannel(CHANNEL, "Pending items", NotificationManager.IMPORTANCE_DEFAULT)
+        manager.createNotificationChannel(channel)
     }
 
     fun needsPermission(): Boolean =
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) != PackageManager.PERMISSION_GRANTED
 
     fun show(
         count: Int,

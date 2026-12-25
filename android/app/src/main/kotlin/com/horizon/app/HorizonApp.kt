@@ -166,9 +166,10 @@ class HorizonApp :
         }
     }
 
-    private fun pairedChatGateway(): ChatGateway? {
-        val bearer = sessionController.bearerOrNull()
-        val baseUrl = pairedBaseUrl()
+    private fun pairedChatGateway(
+        bearer: String? = sessionController.bearerOrNull(),
+        baseUrl: String? = pairedBaseUrl(),
+    ): ChatGateway? {
         if (baseUrl == null || bearer == null) return null
         return ChatGateway(baseUrl, gatewayConnection, {
             bearer.takeIf { sessionController.bearerOrNull() == it && pairedBaseUrl() == baseUrl }
@@ -177,16 +178,17 @@ class HorizonApp :
 
     internal suspend fun fireFollowUp(pid: String): Boolean =
         withContext(Dispatchers.Main.immediate) {
-            if (sessionController.state.first { it != SessionState.UNKNOWN } != SessionState.PAIRED) return@withContext true
+            val session = sessionController.state.first { it != SessionState.UNKNOWN }
+            if (session != SessionState.PAIRED) return@withContext true
             val gateway = pairedChatGateway() ?: return@withContext true
             pendingFeed.fire(gateway, pid)
         }
 
     internal fun chatController(scope: CoroutineScope): ChatController? {
-        val gateway = pairedChatGateway() ?: return null
-        val bearer = sessionController.bearerOrNull() ?: return null
-        val baseUrl = pairedBaseUrl() ?: return null
-        return ChatController(gateway, ChatCache(this, baseUrl, bearer), scope)
+        val bearer = sessionController.bearerOrNull()
+        val baseUrl = pairedBaseUrl()
+        if (bearer == null || baseUrl == null) return null
+        return pairedChatGateway(bearer, baseUrl)?.let { ChatController(it, ChatCache(this, baseUrl, bearer), scope) }
     }
 
     override suspend fun saveCredential(credential: StoredCredential): Boolean =

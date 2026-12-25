@@ -75,12 +75,15 @@ internal class PendingFeed(
                     delay(DISCOVERY_MILLIS)
                 }
             }
-            for (update in updates) {
+            while (updates.receiveCatching().isSuccess) {
                 try {
                     val body = refresh(gateway)
-                    val ids = body.optJSONArray("conversations").objects().map { it.getString("conversationId") }.toSet()
+                    val ids =
+                        body.optJSONArray("conversations").objects().map { it.getString("conversationId") }.toSet()
                     (streams.keys - ids).forEach { streams.remove(it)?.cancel() }
-                    (ids - streams.keys).forEach { cid -> streams[cid] = launch { watch(gateway, cid, updates) } }
+                    (ids - streams.keys).forEach { cid ->
+                        streams[cid] = launch { watch(gateway, cid, updates) }
+                    }
                 } catch (_: IOException) {
                     delay(RETRY_MILLIS)
                     updates.trySend(Unit)
@@ -123,7 +126,8 @@ internal class PendingFeed(
                 body.getInt("followUpIntervalSeconds"),
             )
         val previous = state.value
-        if (receivedSnapshot && !requested && notifier.needsPermission() && next.items.any { it !in previous.items }) {
+        val hasNewItem = receivedSnapshot && next.items.any { it !in previous.items }
+        if (hasNewItem && !requested && notifier.needsPermission()) {
             permissionNeeded.value = true
         }
         if (previous.items != next.items) bannerDismissed = false
@@ -147,7 +151,9 @@ internal class PendingFeed(
                 gateway.events(cid, cursor).collect { record ->
                     when (record) {
                         ChatStreamRecord.Connected -> updates.trySend(Unit)
-                        is ChatStreamRecord.Event -> if (record.data.optString("type") in transitions) updates.trySend(Unit)
+                        is ChatStreamRecord.Event -> {
+                            if (record.data.optString("type") in transitions) updates.trySend(Unit)
+                        }
                     }
                 }
             } catch (_: IOException) {

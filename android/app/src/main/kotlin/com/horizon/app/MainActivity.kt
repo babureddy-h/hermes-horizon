@@ -48,7 +48,10 @@ class MainActivity : FragmentActivity() {
                 }.collect { eligible ->
                     if (eligible && app.pendingFeed.requestPermission()) {
                         requestingNotifications = true
-                        requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), NOTIFICATION_PERMISSION_REQUEST)
+                        requestPermissions(
+                            arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                            NOTIFICATION_PERMISSION_REQUEST,
+                        )
                     }
                 }
             }
@@ -72,17 +75,18 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun captureLink(intent: Intent) {
-        val uri = intent.data ?: return
-        if (intent.component?.className != PENDING_ENTRY || intent.action != Intent.ACTION_VIEW ||
-            uri.scheme != "horizon" || uri.host != "pending"
-        ) {
-            return
-        }
-        val cid = uri.getQueryParameter("cid")?.takeIf { it.isNotBlank() } ?: return
-        val pid = uri.getQueryParameter("pid")?.takeIf { it.isNotBlank() } ?: return
-        app.pendingLink.value = PendingLink(PendingTarget(cid, pid), authController.rejections.value)
+        if (intent.component?.className != PENDING_ENTRY || intent.action != Intent.ACTION_VIEW) return
+        val target = intent.data?.pendingTarget() ?: return
+        app.pendingLink.value = PendingLink(target, authController.rejections.value)
         intent.data = null
         if (authController.state.value == AuthState.LOCKED) promptRequest += 1
+    }
+
+    private fun android.net.Uri.pendingTarget(): PendingTarget? {
+        if (scheme != "horizon" || host != "pending") return null
+        val cid = getQueryParameter("cid")?.takeIf { it.isNotBlank() }
+        val pid = getQueryParameter("pid")?.takeIf { it.isNotBlank() }
+        return if (cid != null && pid != null) PendingTarget(cid, pid) else null
     }
 
     override fun onRequestPermissionsResult(

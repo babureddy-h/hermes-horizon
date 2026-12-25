@@ -140,15 +140,16 @@ internal class ChatController(
         val payload = event.optJSONObject("payload")
         if (payload == null || event.string("version") != "a2ui_v1" || event.string("conversationId") != cid) return
         when (val type = event.string("type")) {
-            "secret_prompt" ->
-                challenge =
-                    SecretPrompt(
-                        payload.string("promptId"),
-                        payload.string("surfaceId"),
-                        payload.string("title").ifEmpty { "Secret requested" },
-                        payload.string("description"),
-                    )
-            "secret_prompt_closed" -> if (challenge?.id == payload.string("promptId")) challenge = null
+            "secret_prompt" -> {
+                challenge = payload.secretChallenge()
+                applyReplayable(cid, record, type, payload)
+            }
+            "secret_prompt_closed" -> {
+                if (challenge?.id == payload.string("promptId")) {
+                    challenge = secretFromSnapshot(gateway.request(conversationPath(cid)))
+                }
+                applyReplayable(cid, record, type, payload)
+            }
             else -> applyReplayable(cid, record, type, payload)
         }
     }
@@ -180,9 +181,25 @@ internal class ChatController(
             selected.takeIf { id -> conversations.any { it.string("conversationId") == id } }
                 ?: conversations.firstOrNull()?.string("conversationId") ?: selected
         selected = active
-        history = history + (active to Conversation.from(gateway.request(conversationPath(active))))
+        val snapshot = gateway.request(conversationPath(active))
+        history = history + (active to Conversation.from(snapshot))
+        challenge = secretFromSnapshot(snapshot)
         persist()
     }
+
+    private fun secretFromSnapshot(snapshot: JSONObject): SecretPrompt? {
+        val secrets = snapshot.optJSONArray("pendingItems").objects().filter { it.string("kind") == "secret" }
+        val requested = secrets.firstOrNull { it.string("promptId") == scrollTarget?.promptId }
+        return (requested ?: secrets.firstOrNull())?.secretChallenge()
+    }
+
+    private fun JSONObject.secretChallenge(): SecretPrompt =
+        SecretPrompt(
+            string("promptId"),
+            string("surfaceId"),
+            string("title").ifEmpty { "Secret requested" },
+            string("description"),
+        )
 
     private suspend fun createFirstConversation() {
         val path = "/v1/conversations"

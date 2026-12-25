@@ -93,14 +93,8 @@ fun LockGate(
             !hostResumed.value -> {
                 Log.d(LOG_TAG, "event=gate_branch branch=defer_prompt reason=host_not_resumed")
             }
-            promptRequest != handledRequest.value -> {
+            shouldPrompt(lockViewModel, hostResumed.value, promptRequest != handledRequest.value) -> {
                 handledRequest.value = promptRequest
-                lockViewModel.consumeInitialPrompt()
-                biometricAuth?.prompt()
-            }
-            PromptGate.shouldStartInitialPrompt(hostResumed.value) &&
-                lockViewModel.consumeInitialPrompt()
-            -> {
                 Log.d(LOG_TAG, "event=gate_branch branch=start_initial_prompt")
                 biometricAuth?.prompt()
             }
@@ -119,6 +113,15 @@ fun LockGate(
             )
         AuthState.UNLOCKED -> if (unlockedContent === DefaultUnlockedContent) UnlockedHome() else unlockedContent()
     }
+}
+
+private fun shouldPrompt(
+    viewModel: LockViewModel,
+    hostResumed: Boolean,
+    requested: Boolean,
+): Boolean {
+    val initial = PromptGate.shouldStartInitialPrompt(hostResumed) && viewModel.consumeInitialPrompt()
+    return requested || initial
 }
 
 @Suppress("FunctionNaming", "ktlint:standard:function-naming")

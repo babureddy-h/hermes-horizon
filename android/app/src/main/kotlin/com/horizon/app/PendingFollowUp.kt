@@ -48,18 +48,19 @@ internal class PendingFollowUp(
     }
 
     fun fire(pid: String): Boolean {
-        val cid = prefs.getString(OLDEST_CID, null) ?: return true
-        val oldest = prefs.getString(OLDEST_PID, null) ?: return true
         val count = prefs.getInt(COUNT, 0)
-        if (count <= 0 || pid !in prefs.getStringSet(OPEN, emptySet()).orEmpty() || prefs.getBoolean(fired(pid), false)) {
-            return true
+        val open = pid in prefs.getStringSet(OPEN, emptySet()).orEmpty()
+        return if (count > 0 && open && !prefs.getBoolean(fired(pid), false)) {
+            val cid = prefs.getString(OLDEST_CID, null)
+            val oldest = prefs.getString(OLDEST_PID, null)
+            if (cid == null || oldest == null) return true
+            val counter = "followup_count_$pid"
+            val saved = prefs.edit().putBoolean(fired(pid), true).putInt(counter, prefs.getInt(counter, 0) + 1).commit()
+            if (saved) notifier.show(count, PendingTarget(cid, oldest))
+            saved
+        } else {
+            true
         }
-        val counter = "followup_count_$pid"
-        if (!prefs.edit().putBoolean(fired(pid), true).putInt(counter, prefs.getInt(counter, 0) + 1).commit()) {
-            return false
-        }
-        notifier.show(count, PendingTarget(cid, oldest))
-        return true
     }
 
     private fun fired(pid: String) = "followup_fired_$pid"
