@@ -23,6 +23,7 @@ from horizon_gateway.identity import IdentityStore, error
 from horizon_gateway.prompt_answers import supports_prompt, validate_answer
 
 router = APIRouter(prefix="/v1/conversations")
+SECRET_CLOSE_REASONS = {"submitted", "dismissed", "abandoned", "session_ended"}
 
 
 def now() -> str:
@@ -186,6 +187,8 @@ class Chat:
                 queue.put_nowait((cursor, event))
 
     def commit(self, state: dict, event: dict | None = None, effects: tuple = ()) -> None:
+        for prompt in state["prompts"].values():
+            prompt.setdefault("openedAt", state["updatedAt"])
         state["updatedAt"] = now()
         if event is not None:
             event = stamp_person(event, state.get("personId"))
@@ -313,6 +316,7 @@ class Chat:
         journal_event = envelope(cid, event, "secret_prompt", {
             "promptId": pid, "surfaceId": event["surfaceId"], "status": "open",
         })
+        state.setdefault("secretChallenges", {})[pid] = journal_event
         self.commit(state, journal_event)
         self.secrets[key] = SecretChallenge(
             event=journal_event,
@@ -325,12 +329,18 @@ class Chat:
         challenge = self.secrets.get(key)
         if challenge is None:
             return
-        cid, pid = key
-        event = envelope(cid, challenge.event, "secret_prompt_closed", {
-            "promptId": pid, "surfaceId": challenge.event["surfaceId"], "reason": reason,
-        })
-        self.commit(self.get(cid), event)
+        cid, _ = key
+        self.journal_secret_close(self.get(cid), challenge.event, reason)
         del self.secrets[key]
+
+    def journal_secret_close(self, state: dict, opened: dict, reason: str) -> None:
+        pid = opened["promptId"]
+        state.get("secretChallenges", {}).pop(pid, None)
+        event = envelope(state["conversationId"], opened, "secret_prompt_closed", {
+            "promptId": pid, "surfaceId": opened["surfaceId"],
+            "reason": reason if reason in SECRET_CLOSE_REASONS else "abandoned",
+        })
+        self.commit(state, event)
 
     def pending_items(self, state: dict) -> list[dict]:
         cid = state["conversationId"]
@@ -346,7 +356,7 @@ class Chat:
         items.extend(
             {
                 "conversationId": cid, "promptId": pid, "kind": "secret",
-                "revision": None, "openedAt": challenge.opened_at,
+                "surfaceId": challenge.event["surfaceId"], "revision": None, "openedAt": challenge.opened_at,
             }
             for (conversation_id, pid), challenge in self.secrets.items()
             if conversation_id == cid and current < challenge.deadline
@@ -501,6 +511,9 @@ async def lifespan(app: FastAPI):
     app.state.identity_store = IdentityStore.from_env()
     chat = app.state.chat = Chat()
     for state in chat.store.conversations():
+        # A restarted gateway has lost the process-local challenges.
+        for opened in list(state.get("secretChallenges", {}).values()):
+            chat.journal_secret_close(state, opened, "session_ended")
         if any(turn["state"] == "active" for turn in state["turns"].values()):
             chat.start_worker(state["conversationId"])
     expiry = asyncio.create_task(chat.sweep())
@@ -697,4 +710,5 @@ async def secret_response(request: Request, cid: str, pid: str) -> dict:
 async def dismiss_secret(request: Request, cid: str, pid: str) -> None:
     chat = request.app.state.chat
     chat.scoped(cid, request)
+    chat.expire_secrets()
     chat.close_secret((cid, pid), "dismissed")
