@@ -55,6 +55,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -74,7 +75,7 @@ class HorizonApp :
 
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val pendingNotifier by lazy { PendingNotifier(this) }
-    internal val pendingFeed by lazy { PendingFeed(pendingNotifier) }
+    internal val pendingFeed by lazy { PendingFeed(pendingNotifier, PendingFollowUp(this, pendingNotifier)) }
     private val pairedProbeLock = Mutex()
     private var foreground = false
 
@@ -172,6 +173,13 @@ class HorizonApp :
             bearer.takeIf { sessionController.bearerOrNull() == it && pairedBaseUrl() == baseUrl }
         }) { rejected, code -> rejectAccess(baseUrl, rejected, code) }
     }
+
+    internal suspend fun fireFollowUp(pid: String): Boolean =
+        withContext(Dispatchers.Main.immediate) {
+            if (sessionController.state.first { it != SessionState.UNKNOWN } != SessionState.PAIRED) return@withContext true
+            val gateway = pairedChatGateway() ?: return@withContext true
+            pendingFeed.fire(gateway, pid)
+        }
 
     internal fun chatController(scope: CoroutineScope): ChatController? {
         val gateway = pairedChatGateway() ?: return null

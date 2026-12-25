@@ -10,6 +10,8 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
 import java.io.IOException
 
@@ -18,15 +20,20 @@ internal data class PendingEntry(val target: PendingTarget, val openedAt: String
 internal data class PendingState(
     val count: Int = 0,
     val items: List<PendingEntry> = emptyList(),
-    val interval: Int = 180,
+    val interval: Int = DEFAULT_FOLLOW_UP_SECONDS,
 ) {
     val oldest: PendingTarget? get() = items.firstOrNull()?.target
 }
 
-internal class PendingFeed(private val notifier: PendingNotifier) {
+internal class PendingFeed(
+    private val notifier: PendingNotifier,
+    private val followUp: PendingFollowUp,
+) {
     val state = MutableStateFlow(PendingState())
     val permissionNeeded = MutableStateFlow(false)
     private var requested = false
+    private var receivedSnapshot = false
+    private val sync = Mutex()
 
     fun requestPermission(): Boolean {
         if (!permissionNeeded.value || requested || !notifier.needsPermission()) return false
@@ -40,6 +47,8 @@ internal class PendingFeed(private val notifier: PendingNotifier) {
     }
 
     fun clear() {
+        receivedSnapshot = false
+        followUp.clear()
         state.value = PendingState()
         permissionNeeded.value = false
         refreshNotification()
@@ -49,7 +58,6 @@ internal class PendingFeed(private val notifier: PendingNotifier) {
         coroutineScope {
             val updates = Channel<Unit>(Channel.CONFLATED)
             val streams = mutableMapOf<String, Job>()
-            var initial = true
             launch {
                 while (true) {
                     // Discover conversations created by other clients, which have no existing stream.
@@ -59,13 +67,10 @@ internal class PendingFeed(private val notifier: PendingNotifier) {
             }
             for (update in updates) {
                 try {
-                    val body = gateway.request("/v1/conversations")
+                    val body = refresh(gateway)
                     val ids = body.optJSONArray("conversations").objects().map { it.getString("conversationId") }.toSet()
                     (streams.keys - ids).forEach { streams.remove(it)?.cancel() }
                     (ids - streams.keys).forEach { cid -> streams[cid] = launch { watch(gateway, cid, updates) } }
-                    if (!body.has("pendingCount")) continue
-                    applySnapshot(body, initial)
-                    initial = false
                 } catch (_: IOException) {
                     delay(RETRY_MILLIS)
                     updates.trySend(Unit)
@@ -73,10 +78,28 @@ internal class PendingFeed(private val notifier: PendingNotifier) {
             }
         }
 
-    private fun applySnapshot(
-        body: JSONObject,
-        initial: Boolean,
-    ) {
+    suspend fun fire(
+        gateway: ChatGateway,
+        pid: String,
+    ): Boolean {
+        if (!receivedSnapshot) {
+            try {
+                refresh(gateway)
+            } catch (_: IOException) {
+                // The last authoritative snapshot remains usable offline.
+            }
+        }
+        return followUp.fire(pid)
+    }
+
+    private suspend fun refresh(gateway: ChatGateway): JSONObject =
+        sync.withLock {
+            gateway.request("/v1/conversations").also {
+                if (it.has("pendingCount")) applySnapshot(it)
+            }
+        }
+
+    private fun applySnapshot(body: JSONObject) {
         val next =
             PendingState(
                 body.getInt("pendingCount"),
@@ -86,11 +109,15 @@ internal class PendingFeed(private val notifier: PendingNotifier) {
                 body.getInt("followUpIntervalSeconds"),
             )
         val previous = state.value
-        if (!initial && !requested && notifier.needsPermission() && next.items.any { it !in previous.items }) {
+        if (receivedSnapshot && !requested && notifier.needsPermission() && next.items.any { it !in previous.items }) {
             permissionNeeded.value = true
         }
         state.value = next
-        if (initial || previous != next) refreshNotification()
+        if (!receivedSnapshot || previous != next) {
+            followUp.reconcile(next)
+            refreshNotification()
+        }
+        receivedSnapshot = true
     }
 
     private suspend fun watch(
