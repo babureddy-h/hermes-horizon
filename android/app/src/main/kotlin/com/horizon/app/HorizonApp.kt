@@ -125,6 +125,7 @@ class HorizonApp :
     }
 
     internal val seamChat = MutableStateFlow<String?>(null)
+    internal val pendingLink = MutableStateFlow<PendingLink?>(null)
     internal val playground = MutableStateFlow<JSONObject?>(null)
     private val seamPreferences by lazy { getSharedPreferences("internal_navigation", MODE_PRIVATE) }
 
@@ -428,3 +429,5 @@ class HorizonApp :
 }
 
 internal data class GatewayIdentity(val personId: String, val role: String)
+
+internal data class PendingLink(val target: PendingTarget, val authRejections: Int)

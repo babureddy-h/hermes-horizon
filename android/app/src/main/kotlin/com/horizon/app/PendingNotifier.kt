@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -12,6 +13,8 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+
+internal const val PENDING_ENTRY = "com.horizon.app.PendingNotificationEntry"
 
 internal data class PendingTarget(val conversationId: String, val promptId: String) {
     fun uri(): Uri =
@@ -44,8 +47,8 @@ internal class PendingNotifier(private val context: Context) {
             manager.cancel(ID)
         } else if (!needsPermission()) {
             val intent =
-                Intent(context, MainActivity::class.java)
-                    .setAction(Intent.ACTION_VIEW)
+                Intent(Intent.ACTION_VIEW)
+                    .setComponent(ComponentName(context, PENDING_ENTRY))
                     .setData(target.uri())
                     .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             val link = PendingIntent.getActivity(context, ID, intent, PendingIntent.FLAG_IMMUTABLE)

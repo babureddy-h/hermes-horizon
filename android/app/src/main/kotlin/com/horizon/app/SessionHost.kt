@@ -162,7 +162,12 @@ private fun PairedHome(
     val identity = app?.identity?.collectAsStateWithLifecycle()?.value
     val playground = app?.playground?.collectAsStateWithLifecycle()?.value
     val isOwner = identity?.role == "OWNER"
-    var chat by remember { mutableStateOf(app?.isSeamChat(seam) == true) }
+    val link = app?.pendingLink?.collectAsStateWithLifecycle()?.value
+    val target = link?.takeIf { it.authRejections == app.authController.rejections.value }?.target
+    var chat by remember { mutableStateOf(app?.isSeamChat(seam) == true || target != null) }
+    LaunchedEffect(target) {
+        if (target != null) chat = true
+    }
     LaunchedEffect(seam) {
         if (app?.isSeamChat(seam) == true) chat = true
     }
@@ -174,7 +179,11 @@ private fun PairedHome(
     if (BuildConfig.SEAM_ENABLED && isOwner && playground != null) {
         UnlockedDestination { PlaygroundScreen(playground) { app?.playground?.value = null } }
     } else if (chatController != null) {
-        UnlockedDestination { ChatScreen(chatController, identity) { chat = false } }
+        UnlockedDestination {
+            ChatScreen(chatController, identity, app?.pendingFeed, target, { app?.pendingLink?.value = null }) {
+                chat = false
+            }
+        }
     } else if (editing) {
         HostEditScreen(onDone = { editing = false }, showMeshConsent = isOwner)
     } else {

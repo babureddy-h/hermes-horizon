@@ -22,7 +22,9 @@ subprojects {
     configurations.configureEach {
         if (name.endsWith("RuntimeClasspath")) {
             exclude(group = "org.jetbrains", module = "annotations")
-            exclude(group = "com.google.guava", module = "listenablefuture")
+            if (project.name != "app") {
+                exclude(group = "com.google.guava", module = "listenablefuture")
+            }
             exclude(group = "androidx.profileinstaller", module = "profileinstaller")
             exclude(group = "com.google.code.findbugs", module = "jsr305")
         }

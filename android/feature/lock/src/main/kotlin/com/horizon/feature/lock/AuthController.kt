@@ -22,6 +22,9 @@ class AuthController
         private val mutableState = MutableStateFlow(AuthState.LOCKED)
         val state: StateFlow<AuthState> = mutableState.asStateFlow()
 
+        private val mutableRejections = MutableStateFlow(0)
+        val rejections: StateFlow<Int> = mutableRejections.asStateFlow()
+
         private val mutableStatus = MutableStateFlow(STATUS_LOCKED_DEFAULT)
         val status: StateFlow<String> = mutableStatus.asStateFlow()
 
@@ -37,6 +40,7 @@ class AuthController
 
         fun updateLockedStatus(statusText: String) {
             if (mutableState.value == AuthState.LOCKED) {
+                if (statusText == STATUS_RETRY_REQUIRED) mutableRejections.value += 1
                 mutableStatus.value = statusText
             }
         }
@@ -46,7 +50,7 @@ class AuthController
                 SEAM_SUCCESS -> unlock()
                 SEAM_CANCEL, SEAM_DENY -> {
                     mutableState.value = AuthState.LOCKED
-                    mutableStatus.value = STATUS_RETRY_REQUIRED
+                    updateLockedStatus(STATUS_RETRY_REQUIRED)
                 }
             }
         }

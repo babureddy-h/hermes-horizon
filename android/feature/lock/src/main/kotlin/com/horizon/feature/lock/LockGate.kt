@@ -40,6 +40,7 @@ private val DefaultUnlockedContent: @Composable () -> Unit = {}
 @Composable
 fun LockGate(
     lockViewModel: LockViewModel = viewModel(factory = LockViewModel.Factory),
+    promptRequest: Int = 0,
     unlockedContent: @Composable () -> Unit = DefaultUnlockedContent,
 ) {
     val authState by lockViewModel.authState.collectAsStateWithLifecycle()
@@ -51,6 +52,7 @@ fun LockGate(
             activity?.let { BiometricAuth(it, lockViewModel.authController) }
         }
     val hostResumed = remember { mutableStateOf(false) }
+    val handledRequest = remember { mutableStateOf(0) }
 
     DisposableEffect(activity) {
         val lifecycle = activity?.lifecycle
@@ -80,15 +82,21 @@ fun LockGate(
         }
     }
 
-    LaunchedEffect(authState, hostResumed.value) {
+    LaunchedEffect(authState, hostResumed.value, promptRequest) {
         Log.d(LOG_TAG, "event=gate_eval auth_state=${authState.name} host_resumed=${hostResumed.value}")
         when {
             authState == AuthState.UNLOCKED -> {
                 Log.d(LOG_TAG, "event=gate_branch branch=cancel_prompt reason=already_unlocked")
+                handledRequest.value = promptRequest
                 biometricAuth?.cancel()
             }
             !hostResumed.value -> {
                 Log.d(LOG_TAG, "event=gate_branch branch=defer_prompt reason=host_not_resumed")
+            }
+            promptRequest != handledRequest.value -> {
+                handledRequest.value = promptRequest
+                lockViewModel.consumeInitialPrompt()
+                biometricAuth?.prompt()
             }
             PromptGate.shouldStartInitialPrompt(hostResumed.value) &&
                 lockViewModel.consumeInitialPrompt()

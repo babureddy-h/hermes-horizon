@@ -1,9 +1,13 @@
 package com.horizon.app
 
 import android.Manifest
+import android.content.Intent
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
@@ -23,6 +27,7 @@ class MainActivity : FragmentActivity() {
 
     private val app get() = application as HorizonApp
     private var requestingNotifications = false
+    private var promptRequest by mutableIntStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         window.setFlags(
@@ -30,6 +35,12 @@ class MainActivity : FragmentActivity() {
             WindowManager.LayoutParams.FLAG_SECURE,
         )
         super.onCreate(savedInstanceState)
+        captureLink(intent)
+        lifecycleScope.launch {
+            authController.rejections.collect { current ->
+                if (app.pendingLink.value?.authRejections != current) app.pendingLink.value = null
+            }
+        }
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 combine(app.pendingFeed.permissionNeeded, authController.state) { needed, auth ->
@@ -45,12 +56,33 @@ class MainActivity : FragmentActivity() {
         setContent {
             HorizonTheme {
                 LockGate(
+                    promptRequest = promptRequest,
                     unlockedContent = {
                         SessionHost(app.sessionController, app.connectionMonitor.status, app)
                     },
                 )
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        captureLink(intent)
+        setIntent(intent)
+    }
+
+    private fun captureLink(intent: Intent) {
+        val uri = intent.data ?: return
+        if (intent.component?.className != PENDING_ENTRY || intent.action != Intent.ACTION_VIEW ||
+            uri.scheme != "horizon" || uri.host != "pending"
+        ) {
+            return
+        }
+        val cid = uri.getQueryParameter("cid")?.takeIf { it.isNotBlank() } ?: return
+        val pid = uri.getQueryParameter("pid")?.takeIf { it.isNotBlank() } ?: return
+        app.pendingLink.value = PendingLink(PendingTarget(cid, pid), authController.rejections.value)
+        intent.data = null
+        if (authController.state.value == AuthState.LOCKED) promptRequest += 1
     }
 
     override fun onRequestPermissionsResult(

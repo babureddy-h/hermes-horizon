@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.horizon.app.PendingTarget
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -46,6 +47,9 @@ internal class ChatController(
     private var pending by mutableStateOf<List<Submission>>(emptyList())
     private var stream: Job? = null
     private var sender: Job? = null
+    private var started = false
+    var scrollTarget by mutableStateOf<PendingTarget?>(null)
+        private set
     val current: Conversation get() = history[selected] ?: Conversation()
 
     suspend fun start() {
@@ -53,7 +57,8 @@ internal class ChatController(
         conversations = data.optJSONArray("conversations").objects()
         val saved = data.optJSONObject("history")
         history = saved?.keys()?.asSequence()?.associateWith { Conversation.from(saved.getJSONObject(it)) }.orEmpty()
-        selected = data.string("selected").ifEmpty { selected }
+        selected = scrollTarget?.conversationId ?: data.string("selected").ifEmpty { selected }
+        started = true
         reconnect(selected, snapshotFirst = true)
     }
 
@@ -64,7 +69,13 @@ internal class ChatController(
         sender?.cancel()
     }
 
+    fun navigate(target: PendingTarget) {
+        scrollTarget = target
+        if (started && target.conversationId != selected) reconnect(target.conversationId, snapshotFirst = true)
+    }
+
     fun select(cid: String) {
+        scrollTarget = null
         if (cid == selected) return
         reconnect(cid, snapshotFirst = true)
     }
@@ -134,7 +145,7 @@ internal class ChatController(
                     SecretPrompt(
                         payload.string("promptId"),
                         payload.string("surfaceId"),
-                        payload.string("title"),
+                        payload.string("title").ifEmpty { "Secret requested" },
                         payload.string("description"),
                     )
             "secret_prompt_closed" -> if (challenge?.id == payload.string("promptId")) challenge = null

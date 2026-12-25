@@ -3,6 +3,9 @@
 package com.horizon.app.chat
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,6 +16,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
@@ -30,24 +35,39 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.horizon.app.GatewayIdentity
+import com.horizon.app.PendingFeed
+import com.horizon.app.PendingTarget
+import com.horizon.app.pendingText
 import com.horizon.ui.ThemeRegistry
 import org.json.JSONObject
 
+@Suppress("LongParameterList")
 @Composable
 internal fun ChatScreen(
     controller: ChatController,
     identity: GatewayIdentity?,
+    feed: PendingFeed?,
+    destination: PendingTarget?,
+    onDestinationHandled: () -> Unit,
     onBack: () -> Unit,
 ) {
     BackHandler(onBack = onBack)
     DisposableEffect(controller) { onDispose(controller::stop) }
+    LaunchedEffect(controller, destination) {
+        if (destination != null) {
+            controller.navigate(destination)
+            onDestinationHandled()
+        }
+    }
     LaunchedEffect(controller) { controller.start() }
     Column(
         Modifier.fillMaxSize().navigationBarsPadding().imePadding().padding(horizontal = ThemeRegistry.spacing.sm.dp)
             .chatTag("horizon_chat_screen"),
         verticalArrangement = Arrangement.spacedBy(ThemeRegistry.spacing.xs.dp),
     ) {
+        if (feed != null) PendingBanner(feed, controller::navigate)
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(ThemeRegistry.spacing.sm.dp),
@@ -73,6 +93,31 @@ internal fun ChatScreen(
 }
 
 @Composable
+private fun PendingBanner(
+    feed: PendingFeed,
+    onNavigate: (PendingTarget) -> Unit,
+) {
+    val pending by feed.state.collectAsStateWithLifecycle()
+    val oldest = pending.oldest ?: return
+    if (pending.count == 0 || feed.bannerDismissed) return
+
+    val text = pendingText(pending.count)
+    Row(
+        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.primaryContainer, MaterialTheme.shapes.small),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text,
+            Modifier.weight(1f).chatTag("horizon_pending_banner $text")
+                .clickable { onNavigate(oldest) }.padding(ThemeRegistry.spacing.sm.dp),
+            color = MaterialTheme.colorScheme.onPrimaryContainer,
+        )
+        ChatAction("Dismiss", "horizon_pending_banner_dismiss", onClick = feed::dismissBanner)
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
 private fun ChatThread(
     controller: ChatController,
     restrictOwnerActions: Boolean,
@@ -81,8 +126,9 @@ private fun ChatThread(
     val cid = controller.selected
     val current = controller.current
     val scroll = key(cid) { rememberScrollState() }
-    LaunchedEffect(cid, current.entries.size, controller.challenge) {
-        scroll.scrollTo(scroll.maxValue)
+    val target = controller.scrollTarget?.takeIf { it.conversationId == cid }?.promptId
+    LaunchedEffect(cid, current.entries.size, controller.challenge, target) {
+        if (target == null || controller.challenge?.id == target) scroll.scrollTo(scroll.maxValue)
     }
     Column(
         modifier.fillMaxWidth().chatTag("horizon_chat_thread").verticalScroll(scroll),
@@ -94,7 +140,14 @@ private fun ChatThread(
                 if (entry.string("kind") == "message") {
                     Text(entry.string("text"), Modifier.fillMaxWidth().chatTag("horizon_message_$id"))
                 } else {
-                    RenderChatSurface(controller, entry, restrictOwnerActions)
+                    val focused = target != null && entry.optJSONObject("surface")?.string("promptId") == target
+                    val requester = remember { BringIntoViewRequester() }
+                    Box(Modifier.bringIntoViewRequester(requester)) {
+                        RenderChatSurface(controller, entry, restrictOwnerActions)
+                    }
+                    LaunchedEffect(focused) {
+                        if (focused) requester.bringIntoView()
+                    }
                 }
             }
         }

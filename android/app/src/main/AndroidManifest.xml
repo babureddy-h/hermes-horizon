@@ -38,6 +38,11 @@
             </intent-filter>
         </activity>
 
+        <activity-alias
+            android:name=".PendingNotificationEntry"
+            android:exported="false"
+            android:targetActivity=".MainActivity" />
+
         <receiver
             android:name=".seam.SeamReceiver"
             android:enabled="${seamEnabled}"

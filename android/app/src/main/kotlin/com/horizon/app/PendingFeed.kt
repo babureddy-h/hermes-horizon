@@ -1,5 +1,8 @@
 package com.horizon.app
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import com.horizon.app.chat.ChatGateway
 import com.horizon.app.chat.ChatStreamRecord
 import com.horizon.app.chat.conversationPath
@@ -15,7 +18,7 @@ import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
 import java.io.IOException
 
-internal data class PendingEntry(val target: PendingTarget, val openedAt: String)
+internal data class PendingEntry(val target: PendingTarget, val openedAt: String, val revision: Int?)
 
 internal data class PendingState(
     val count: Int = 0,
@@ -31,6 +34,8 @@ internal class PendingFeed(
 ) {
     val state = MutableStateFlow(PendingState())
     val permissionNeeded = MutableStateFlow(false)
+    var bannerDismissed by mutableStateOf(false)
+        private set
     private var requested = false
     private var receivedSnapshot = false
     private val sync = Mutex()
@@ -42,12 +47,17 @@ internal class PendingFeed(
         return true
     }
 
+    fun dismissBanner() {
+        bannerDismissed = true
+    }
+
     fun refreshNotification() {
         notifier.show(state.value.count, state.value.oldest)
     }
 
     fun clear() {
         receivedSnapshot = false
+        bannerDismissed = false
         followUp.clear()
         state.value = PendingState()
         permissionNeeded.value = false
@@ -104,7 +114,11 @@ internal class PendingFeed(
             PendingState(
                 body.getInt("pendingCount"),
                 body.optJSONArray("pendingItems").objects().map {
-                    PendingEntry(PendingTarget(it.getString("conversationId"), it.getString("promptId")), it.getString("openedAt"))
+                    PendingEntry(
+                        PendingTarget(it.getString("conversationId"), it.getString("promptId")),
+                        it.getString("openedAt"),
+                        if (it.isNull("revision")) null else it.getInt("revision"),
+                    )
                 },
                 body.getInt("followUpIntervalSeconds"),
             )
@@ -112,6 +126,7 @@ internal class PendingFeed(
         if (receivedSnapshot && !requested && notifier.needsPermission() && next.items.any { it !in previous.items }) {
             permissionNeeded.value = true
         }
+        if (previous.items != next.items) bannerDismissed = false
         state.value = next
         if (!receivedSnapshot || previous != next) {
             followUp.reconcile(next)
