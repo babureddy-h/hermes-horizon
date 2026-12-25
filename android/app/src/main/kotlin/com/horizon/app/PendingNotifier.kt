@@ -26,7 +26,9 @@ internal data class PendingTarget(val conversationId: String, val promptId: Stri
             .build()
 }
 
-internal fun pendingText(count: Int): String = if (count == 1) "You have 1 pending item" else "You have $count pending items"
+internal fun pendingText(count: Int): String {
+    return if (count == 1) "You have 1 pending item" else "You have $count pending items"
+}
 
 internal class PendingNotifier(private val context: Context) {
     fun createChannel() {
