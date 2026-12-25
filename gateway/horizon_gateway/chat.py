@@ -88,8 +88,8 @@ def remember(state: dict, key: str, target: str, body: dict, response: dict) -> 
     }
 
 
-def pending_count(state: dict) -> int:
-    return sum(prompt["status"] == "open" for prompt in state["prompts"].values())
+def pending_order(item: dict) -> tuple[str, str]:
+    return item["openedAt"], item["promptId"]
 
 
 def envelope(cid: str, turn: dict, kind: str, payload: dict) -> dict:
@@ -111,6 +111,7 @@ def stamp_person(event: dict, person_id: str | None) -> dict:
 class SecretChallenge:
     event: dict
     deadline: float
+    opened_at: str
     subscribers: set[asyncio.Queue]
 
 
@@ -122,6 +123,7 @@ class Chat:
             "conversations": [{"conversationId": "conv-1", "title": "Main"}],
         }
         self.secret_ttl = seconds("HORIZON_SECRET_TTL_SECONDS", 120)
+        self.follow_up_interval = int(seconds("HORIZON_FOLLOWUP_INTERVAL_SECONDS", 180))
         self.approval_ttl = seconds("HORIZON_APPROVAL_TTL_SECONDS", 900)
         self.heartbeat = seconds("HORIZON_SSE_HEARTBEAT_SECONDS", 15, float)
         self.store = ChatStore(directory, path_setting("HORIZON_AGENT_EFFECTS"))
@@ -295,35 +297,61 @@ class Chat:
         turn["step"] += 1
         cid = state["conversationId"]
         data = envelope(cid, turn, kind, payload)
-        if kind in {"secret_prompt", "secret_prompt_closed"}:
+        if kind == "secret_prompt":
+            self.open_secret(state, data)
+        elif kind == "secret_prompt_closed":
             self.commit(state)
-            if kind == "secret_prompt":
-                self.open_secret(cid, stamp_person(data, state.get("personId")))
-            else:
-                self.close_secret((cid, data["promptId"]), payload["reason"])
+            self.close_secret((cid, data["promptId"]), payload["reason"])
         else:
             self.commit(state, data)
 
-    def open_secret(self, cid: str, event: dict) -> None:
-        key = cid, event["promptId"]
+    def open_secret(self, state: dict, event: dict) -> None:
+        cid, pid = state["conversationId"], event["promptId"]
+        key = cid, pid
         if key in self.secrets:
             self.close_secret(key, "abandoned")
+        journal_event = envelope(cid, event, "secret_prompt", {
+            "promptId": pid, "surfaceId": event["surfaceId"], "status": "open",
+        })
+        self.commit(state, journal_event)
         self.secrets[key] = SecretChallenge(
-            event=event,
+            event=journal_event,
             deadline=asyncio.get_running_loop().time() + self.secret_ttl,
+            opened_at=state["updatedAt"],
             subscribers=set(self.subscribers.get(cid, ())),
         )
-        self.publish(cid, None, event)
 
     def close_secret(self, key: tuple[str, str], reason: str) -> None:
-        challenge = self.secrets.pop(key, None)
+        challenge = self.secrets.get(key)
         if challenge is None:
             return
         cid, pid = key
         event = envelope(cid, challenge.event, "secret_prompt_closed", {
             "promptId": pid, "surfaceId": challenge.event["surfaceId"], "reason": reason,
         })
-        self.publish(cid, None, stamp_person(event, challenge.event.get("personId")))
+        self.commit(self.get(cid), event)
+        del self.secrets[key]
+
+    def pending_items(self, state: dict) -> list[dict]:
+        cid = state["conversationId"]
+        items = [
+            {
+                "conversationId": cid, "promptId": prompt["promptId"],
+                "kind": prompt["kind"], "revision": prompt["revision"],
+                "openedAt": prompt.get("openedAt", state["updatedAt"]),
+            }
+            for prompt in state["prompts"].values() if prompt["status"] == "open"
+        ]
+        current = asyncio.get_running_loop().time()
+        items.extend(
+            {
+                "conversationId": cid, "promptId": pid, "kind": "secret",
+                "revision": None, "openedAt": challenge.opened_at,
+            }
+            for (conversation_id, pid), challenge in self.secrets.items()
+            if conversation_id == cid and current < challenge.deadline
+        )
+        return sorted(items, key=pending_order)
 
     def expire_secrets(self) -> None:
         current = asyncio.get_running_loop().time()
@@ -360,7 +388,7 @@ class Chat:
         prompt = {
             "promptId": pid, "surfaceId": sid, "kind": kind,
             "personId": state.get("personId"), "ownerOnly": surface.get("ownerOnly", False),
-            "revision": revision, "status": "open", "settlement": None,
+            "revision": revision, "status": "open", "settlement": None, "openedAt": now(),
             "turnId": turn["turnId"], "expiresAt": time() + self.approval_ttl if kind == "approval" else None,
         }
         state["prompts"][pid] = prompt
@@ -487,9 +515,9 @@ async def lifespan(app: FastAPI):
         app.state.identity_store = None
 
 
-def summarize(state: dict) -> dict:
+def summarize(state: dict, pending_count: int = 0) -> dict:
     return {key: state[key] for key in ("conversationId", "title", "updatedAt")} | {
-        "pendingCount": pending_count(state), "personId": state.get("personId"),
+        "pendingCount": pending_count, "personId": state.get("personId"),
     }
 
 
@@ -498,9 +526,18 @@ async def conversations(request: Request) -> dict:
     chat = request.app.state.chat
     person_id = request.state.identity["personId"]
     states = [state for state in chat.store.conversations() if state.get("personId") == person_id]
+    summaries = []
+    pending = []
     for state in states:
         chat.expire_approvals(state)
-    return {"conversations": [summarize(state) for state in states]}
+        items = chat.pending_items(state)
+        summaries.append(summarize(state, len(items)))
+        pending.extend(items)
+    return {
+        "conversations": summaries, "pendingCount": len(pending),
+        "pendingItems": sorted(pending, key=pending_order),
+        "followUpIntervalSeconds": chat.follow_up_interval,
+    }
 
 
 @router.post("", status_code=201)
@@ -528,7 +565,10 @@ async def snapshot(request: Request, cid: str) -> dict:
         {key: turn[key] for key in ("turnId", "messageId", "state")}
         for turn in state["turns"].values()
     ]
-    return summarize(state) | {
+    pending = chat.pending_items(state)
+    return summarize(state, len(pending)) | {
+        "pendingItems": pending,
+        "followUpIntervalSeconds": chat.follow_up_interval,
         "entries": list(state["entries"].values()),
         "promptStates": list(state["prompts"].values()),
         "activeTurns": [turn for turn in turns if turn["state"] == "active"],
